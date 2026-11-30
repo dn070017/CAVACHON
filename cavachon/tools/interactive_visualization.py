@@ -853,6 +853,7 @@ class InteractiveVisualization:
         threshold: float = 0.05,
         filename: Optional[str] = None,
         title: str = "Ring Plot for Prerank Enrichment Analysis",
+        show: bool = True,
     ) -> plotly.graph_objs._figure.Figure:
         """Create interactive visualization for volcano plot for
         differential analysis.
@@ -876,6 +877,11 @@ class InteractiveVisualization:
         title: str, optional
             title for the figure. Defaults to 'Ring Plot for Prerank
             Enrichment Analysis'
+
+        show: bool, optional
+            display the figure with fig.show(). Set to False in batch
+            runs that only save to `filename`, so no browser is opened.
+            Defaults to True.
 
         Returns
         -------
@@ -924,7 +930,8 @@ class InteractiveVisualization:
             marker=dict(opacity=0.7, line=dict(width=1, color="DarkSlateGrey"))
         )
 
-        fig.show()
+        if show:
+            fig.show()
 
         if filename:
             if filename.endswith("html"):
@@ -936,7 +943,10 @@ class InteractiveVisualization:
 
     @staticmethod
     def prerank_enrichment_score(
-        prerank_result: Prerank, term: str, filename: Optional[str] = None
+        prerank_result: Prerank,
+        term: str,
+        filename: Optional[str] = None,
+        show: bool = True,
     ) -> plotly.graph_objs._figure.Figure:
         """Create interactive visualization for enrichment score for
         the provided term.
@@ -952,6 +962,11 @@ class InteractiveVisualization:
         filename: Optional[str], optional
             filename to save the figure. None if disable saving.
             Defaults to None.
+
+        show: bool, optional
+            display the figure with fig.show(). Set to False in batch
+            runs that only save to `filename`, so no browser is opened.
+            Defaults to True.
 
         Returns
         -------
@@ -1131,7 +1146,8 @@ class InteractiveVisualization:
             height=700,
         )
 
-        fig.show()
+        if show:
+            fig.show()
 
         if filename:
             if filename.endswith("html"):

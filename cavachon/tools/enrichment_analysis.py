@@ -162,6 +162,7 @@ class EnrichmentAnalysis:
                 metric=self.TERM_METRIC,
                 threshold=self.TERM_THRESHOLD,
                 filename=str(outdir / "enrichment_ringplot.html"),
+                show=False,
             )
         }
 
@@ -192,6 +193,7 @@ class EnrichmentAnalysis:
                     filename=str(
                         outdir / f"enrichment_score_{_safe_filename(term)}.html"
                     ),
+                    show=False,
                 )
             )
 

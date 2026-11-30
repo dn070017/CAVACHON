@@ -86,6 +86,14 @@ class TestRingplot:
         assert [c[1] for c in figure_io.write_image.calls] == [(filename,)] * image
         assert len(figure_io.show.calls) == 1
 
+    def test_show_false_still_saves(self, figure_io):
+        # batch runs only save the file; fig.show() would open a browser
+        InteractiveVisualization.prerank_ringplot(
+            make_prerank_result(), filename="r.html", show=False
+        )
+        assert len(figure_io.write_html.calls) == 1
+        assert len(figure_io.show.calls) == 0
+
 
 GENES = ["g0", "g1", "g2", "g3", "g4"]
 
@@ -172,3 +180,10 @@ class TestEnrichmentScore:
         assert [c[1] for c in figure_io.write_html.calls] == [(filename,)] * html
         assert [c[1] for c in figure_io.write_image.calls] == [(filename,)] * image
         assert len(figure_io.show.calls) == 1
+
+    def test_show_false_still_saves(self, es_result, figure_io):
+        InteractiveVisualization.prerank_enrichment_score(
+            es_result, "T1", filename="e.html", show=False
+        )
+        assert len(figure_io.write_html.calls) == 1
+        assert len(figure_io.show.calls) == 0

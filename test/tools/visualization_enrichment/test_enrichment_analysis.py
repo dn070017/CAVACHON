@@ -101,10 +101,11 @@ class TestVisualize:
             metric="FDR q-val",
             threshold=0.05,
             filename="/viz/enrichment_ringplot.html",
+            show=False,
         )
         assert [c.kwargs for c in iv.prerank_enrichment_score.call_args_list] == [
-            {"term": "T1", "filename": "/viz/enrichment_score_T1.html"},
-            {"term": "T2", "filename": "/viz/enrichment_score_T2.html"},
+            {"term": "T1", "filename": "/viz/enrichment_score_T1.html", "show": False},
+            {"term": "T2", "filename": "/viz/enrichment_score_T2.html", "show": False},
         ]
         assert figures == {
             "ringplot": "RINGPLOT",
@@ -134,7 +135,10 @@ class TestVisualize:
         figures = EnrichmentAnalysis().visualize(result, Path("/viz"), terms=["A/B c"])
         ea_deps.DataFrameUtils.filter_by_threshold.assert_not_called()
         ea_deps.InteractiveVisualization.prerank_enrichment_score.assert_called_once_with(
-            result, term="A/B c", filename="/viz/enrichment_score_A_B_c.html"
+            result,
+            term="A/B c",
+            filename="/viz/enrichment_score_A_B_c.html",
+            show=False,
         )
         assert list(figures) == ["ringplot", "enrichment_score:A/B c"]
 
@@ -264,7 +268,7 @@ class TestRun:
     def test_terms_forwarded(self, degs, ea_deps, prerank):
         EnrichmentAnalysis().run(degs, "K(A>B|Z)", "/out", terms=["T3"])
         ea_deps.InteractiveVisualization.prerank_enrichment_score.assert_called_once_with(
-            prerank, term="T3", filename="/out/enrichment_score_T3.html"
+            prerank, term="T3", filename="/out/enrichment_score_T3.html", show=False
         )
 
     def test_full_ranking_passed_to_prerank(self, ea_deps, prerank):
