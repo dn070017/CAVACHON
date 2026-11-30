@@ -257,3 +257,21 @@ def test_analysis_config_parses_nested():
 def test_analysis_config_unknown_section_warns():
     with pytest.warns(RuntimeWarning, match="clusterin"):
         AnalysisConfig(clusterin=[])
+
+
+def test_analysis_config_blank_section_is_empty():
+    # `differential_analysis:` left blank in the YAML loads as None
+    config = AnalysisConfig(
+        differential_analysis=None, hierarchical_differential_analysis=None
+    )
+    assert config.differential_analysis == []
+    assert config.hierarchical_differential_analysis == []
+
+
+def test_analysis_config_drops_blank_deg_entries():
+    config = AnalysisConfig(
+        differential_analysis=[None, {}, {"modality": "rna", "component": "z"}],
+        hierarchical_differential_analysis=[None, {}],
+    )
+    assert [d.modality for d in config.differential_analysis] == ["rna"]
+    assert config.hierarchical_differential_analysis == []

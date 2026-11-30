@@ -111,6 +111,14 @@ def test_attribution_searches_source_directory(deps, tables, analysis_type, sour
     )
 
 
+def test_attribution_nothing_configured(deps, capsys):
+    # no progress bar ("Differential attribution analyses: 0it") either
+    attr_workflow([]).perform_differential_attribution_analysis()
+    deps.DifferentialAttributionAnalysis.assert_not_called()
+    deps.EnrichmentAnalysis.find_deg_tables.assert_not_called()
+    assert "Differential attribution analyses" not in capsys.readouterr().err
+
+
 def test_attribution_constructs_analysis(deps, tables):
     tables([])
     wf = attr_workflow([attr_cfg()])

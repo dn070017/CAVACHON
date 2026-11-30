@@ -234,6 +234,33 @@ class AnalysisConfig(BaseConfigModel):
     ] = []
     enrichment_analysis: List[AnalysisEnrichmentConfig] = []
 
+    @field_validator(
+        "clustering",
+        "differential_analysis",
+        "visualize_embedding",
+        "conditional_attribution_scores",
+        "differential_attribution_analysis",
+        "hierarchical_differential_analysis",
+        "enrichment_analysis",
+        mode="before",
+    )
+    @classmethod
+    def _blank_list_is_empty(cls, v: Any) -> Any:
+        # a key left blank in the YAML (`differential_analysis:`) is None;
+        # treat it as "not configured", like []
+        return [] if v is None else v
+
+    @field_validator(
+        "differential_analysis", "hierarchical_differential_analysis", mode="before"
+    )
+    @classmethod
+    def _drop_blank_entries(cls, v: Any) -> Any:
+        # a blank list item (`- ` or `- {}`) would otherwise run DEG/HDEG
+        # with an empty modality and component; skip it instead
+        if isinstance(v, list):
+            return [entry for entry in v if entry not in (None, {})]
+        return v
+
     @model_validator(mode="after")
     def _warn_truncated_enrichment_ranking(self) -> "AnalysisConfig":
         # enrichment ranks the whole DEG table; keep_only_significant

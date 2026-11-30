@@ -645,6 +645,8 @@ class Workflow:
 
     def perform_differential_attribution_analysis(self) -> None:
         """Perform differential attribution analysis on DEG/HDEG outputs."""
+        if not self.config.analysis.differential_attribution_analysis:
+            return
         output_root = os.path.join(
             self.config.io.outdir, "differential_attribution_analysis"
         )
@@ -793,6 +795,8 @@ class Workflow:
 
     def perform_enrichment_analysis(self) -> None:
         """Perform configured enrichment analysis on DEG or HDEG outputs."""
+        if not self.config.analysis.enrichment_analysis:
+            return
         output_root = os.path.join(self.config.io.outdir, "enrichment_analysis")
         for enrichment_config in self.config.analysis.enrichment_analysis:
             source_directory = (
