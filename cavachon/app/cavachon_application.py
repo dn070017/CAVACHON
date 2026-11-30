@@ -24,6 +24,8 @@ class CavachonApplication:
         for config in self.args.configs:
             workflow = Workflow(config)
             workflow.run()
+            del workflow
+            Workflow.release_tensorflow_resources()
 
     def parse_arguments(self):
         parser = argparse.ArgumentParser(

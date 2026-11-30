@@ -1,3 +1,4 @@
+import gc
 import os
 import warnings
 from pathlib import Path
@@ -86,6 +87,21 @@ class Workflow:
         ] = dict()
 
         return
+
+    @staticmethod
+    def release_tensorflow_resources() -> None:
+        """Free finished workflows' models and tf.functions now.
+
+        Call after the last reference to a Workflow is dropped
+        (``del workflow``). Keras models hold reference cycles, so
+        without an explicit collection they survive until interpreter
+        shutdown, where TensorFlow's AtomicFunction.__del__ runs after
+        its module globals are cleared and prints "Exception ignored
+        ... 'NoneType' object is not subscriptable". A script that keeps
+        the workflow in a module-level variable always hits this.
+        """
+        tf.keras.backend.clear_session()
+        gc.collect()
 
     def run(self) -> None:
         """Run the specified workflow configured in self.config"""

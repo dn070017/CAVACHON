@@ -176,3 +176,17 @@ def test_run_propagates_step_failure_and_stops(deps, makedirs):
     assert names[-1] == "train_model"
     assert "write" not in names
     assert "predict" not in names
+
+
+def test_release_tensorflow_resources_clears_session_and_collects(monkeypatch):
+    from cavachon.workflow import workflow as workflow_module
+
+    events = []
+    monkeypatch.setattr(
+        workflow_module.tf.keras.backend,
+        "clear_session",
+        lambda: events.append("clear"),
+    )
+    monkeypatch.setattr(workflow_module.gc, "collect", lambda: events.append("collect"))
+    Workflow.release_tensorflow_resources()
+    assert events == ["clear", "collect"]

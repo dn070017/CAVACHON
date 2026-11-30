@@ -69,6 +69,19 @@ def test_run_creates_and_runs_workflow_per_config(
     assert fake_workflow.return_value.run.call_count == 2
 
 
+def test_run_releases_tensorflow_resources_after_each_workflow(
+    set_argv, mock_realpath, fake_workflow
+):
+    events = []
+    fake_workflow.return_value.run.side_effect = lambda: events.append("run")
+    fake_workflow.release_tensorflow_resources.side_effect = lambda: events.append(
+        "release"
+    )
+    app = parse(set_argv, "a.yaml", "b.yaml")
+    app.run()
+    assert events == ["run", "release", "run", "release"]
+
+
 def test_run_stops_on_first_failure(set_argv, mock_realpath, fake_workflow):
     fake_workflow.return_value.run.side_effect = RuntimeError("boom")
     app = parse(set_argv, "a.yaml", "b.yaml")
