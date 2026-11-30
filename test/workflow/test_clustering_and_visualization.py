@@ -268,6 +268,8 @@ def test_visualize_knn_targets_only_z_representations(deps, makedirs):
     assert first.kwargs["title"] == title
     assert first.kwargs["n_neighbors"] == [5, 10]
     assert first.kwargs["group_by_cluster"] is True
+    # batch run: save only, no browser
+    assert all(c.kwargs["show"] is False for c in calls)
     assert first.kwargs["filename"] == (
         "/out/knn/z_a_of_rna_colored_with_cluster_a_[5,_10]_neighbors.html"
     )

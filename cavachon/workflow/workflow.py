@@ -488,6 +488,7 @@ class Workflow:
                 filename=f"{outdir}/{file_label}",
                 width=800,
                 height=760,
+                show=False,
             )
 
     def perform_differential_analysis(self) -> None:
@@ -805,6 +806,7 @@ class Workflow:
                     with_respect_to=analysis_config.with_respect_to,
                     filename=radviz_filename,
                     title=f"Differential attribution: {component} ({modality_name})",
+                    show=False,
                 )
 
         return

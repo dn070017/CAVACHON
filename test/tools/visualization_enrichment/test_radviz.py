@@ -123,3 +123,11 @@ class TestDecorations:
         assert [c[1] for c in figure_io.write_html.calls] == [(filename,)] * html
         assert [c[1] for c in figure_io.write_image.calls] == [(filename,)] * image
         assert len(figure_io.show.calls) == 1
+
+    def test_show_false_still_saves(self, data, figure_io):
+        # batch runs only save the file; fig.show() would open a browser
+        InteractiveVisualization.differential_attribution_radviz(
+            data, WRT, filename="r.html", show=False
+        )
+        assert len(figure_io.write_html.calls) == 1
+        assert len(figure_io.show.calls) == 0

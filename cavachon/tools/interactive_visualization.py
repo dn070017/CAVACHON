@@ -324,6 +324,7 @@ class InteractiveVisualization:
         group_by_cluster: bool = False,
         color_discrete_map: Mapping[str, str] = dict(),
         title: str = "Cluster Nearest Neighbor Analysis",
+        show: bool = True,
         **kwargs,
     ) -> plotly.graph_objs._figure.Figure:
         """Create interactive visualization for nearest neighbor
@@ -368,6 +369,11 @@ class InteractiveVisualization:
             title for the figure. Defaults to 'Cluster Nearest Neighbor
             Analysis'
 
+        show: bool, optional
+            display the figure with fig.show(). Set to False in batch
+            runs that only save to `filename`, so no browser is opened.
+            Defaults to True.
+
         **kwargs: Optional[Mapping[str, Any]], optional
             additional arguments for fig.update_layout.
 
@@ -401,7 +407,8 @@ class InteractiveVisualization:
             yaxis_title="Cell Enrichment Score",
             **kwargs,
         )
-        fig.show()
+        if show:
+            fig.show()
 
         if filename:
             if filename.endswith("html"):
@@ -591,6 +598,7 @@ class InteractiveVisualization:
         abs_contrib_prefix: str = "abs_contrib_",
         filename: Optional[str] = None,
         title: str = "Differential Attribution RadViz",
+        show: bool = True,
         **kwargs,
     ) -> plotly.graph_objs._figure.Figure:
         """Create a RadViz projection of per-component DEG attributions.
@@ -626,6 +634,11 @@ class InteractiveVisualization:
         title: str, optional
             Title for the figure. Defaults to 'Differential Attribution
             RadViz'.
+
+        show: bool, optional
+            display the figure with fig.show(). Set to False in batch
+            runs that only save to `filename`, so no browser is opened.
+            Defaults to True.
 
         **kwargs: Optional[Mapping[str, Any]], optional
             Additional arguments for ``fig.update_layout``.
@@ -720,7 +733,8 @@ class InteractiveVisualization:
             **kwargs,
         )
 
-        fig.show()
+        if show:
+            fig.show()
 
         if filename:
             if filename.endswith("html"):

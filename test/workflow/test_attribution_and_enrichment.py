@@ -201,6 +201,7 @@ def test_attribution_writes_table_and_radviz(
         with_respect_to=["parent", "comp"],
         filename=f"{ATTR_ROOT}/out-t1_radviz.html",
         title="Differential attribution: comp (RNA)",
+        show=False,
     )
 
 

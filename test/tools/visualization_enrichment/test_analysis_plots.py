@@ -98,6 +98,14 @@ class TestNeighborsWithSameAnnotations:
         assert [c[1] for c in figure_io.write_html.calls] == [(filename,)] * html
         assert [c[1] for c in figure_io.write_image.calls] == [(filename,)] * image
 
+    def test_show_false_still_saves(self, neighbor_result, figure_io):
+        # batch runs only save the file; fig.show() would open a browser
+        InteractiveVisualization.neighbors_with_same_annotations(
+            "M", "N", "rna", "cluster", "z", filename="n.html", show=False
+        )
+        assert len(figure_io.write_html.calls) == 1
+        assert len(figure_io.show.calls) == 0
+
 
 # ---------------------------------------------------------------------------
 # attribution_score
