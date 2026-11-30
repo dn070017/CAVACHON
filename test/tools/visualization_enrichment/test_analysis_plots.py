@@ -210,6 +210,13 @@ class TestAttributionScore:
         assert figure_io.write_image.calls == []
         assert len(figure_io.show.calls) == 2
 
+    def test_show_false_does_not_display(self, attribution, mdata, figure_io):
+        # batch runs only save the files; fig.show() would open a browser
+        InteractiveVisualization.attribution_score(
+            mdata, "MODEL", "comp", "rna", ["z1", "z2"], "cluster", show=False
+        )
+        assert len(figure_io.show.calls) == 0
+
     def test_multiple_wrt_saved_to_distinct_files(self, attribution, mdata, figure_io):
         # regression: T9 - every with_respect_to figure was written to the
         # same filename, so only the last survived

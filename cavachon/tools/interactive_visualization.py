@@ -428,6 +428,7 @@ class InteractiveVisualization:
         batch_effect_colnames: Optional[Dict[str, List[str]]] = None,
         distribution_names: Optional[Dict[str, str]] = None,
         batch_effect_encoders=dict(),
+        show: bool = True,
         **kwargs,
     ) -> Tuple[List[plotly.graph_objs._figure.Figure], List[tf.Tensor]]:
         """Create interactive visualization for attribution score.
@@ -487,6 +488,10 @@ class InteractiveVisualization:
             the distribution names for each modality. Defaults to
             None.
 
+        show: bool, optional
+            display each figure with fig.show(). Set to False in batch
+            runs that only save to `filename`, so no browser is opened.
+            Defaults to True.
 
         **kwargs: Optional[Mapping[str, Any]], optional
             additional arguments for fig.update_layout.
@@ -550,7 +555,8 @@ class InteractiveVisualization:
                 **kwargs,
             )
             fig.update_layout(xaxis_showticklabels=False)
-            fig.show()
+            if show:
+                fig.show()
 
             if filename:
                 wrt_filename = InteractiveVisualization.attribution_score_filename(

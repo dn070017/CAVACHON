@@ -229,6 +229,7 @@ def test_conditional_attribution_one_plot_per_wrt(deps, makedirs):
             width=800,
             height=760,
             filename=f"/out/attribution/rna_child_attribution_wrt_{wrt}_colored_by_cluster_child.html",
+            show=False,
         )
 
 

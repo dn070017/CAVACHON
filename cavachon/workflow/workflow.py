@@ -862,4 +862,5 @@ class Workflow:
                     width=800,
                     height=760,
                     filename=f"{outdir}/{file_label}",
+                    show=False,
                 )
