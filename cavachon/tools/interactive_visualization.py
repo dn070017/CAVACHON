@@ -142,6 +142,7 @@ class InteractiveVisualization:
         title: Optional[str] = None,
         color_discrete_sequence: Optional[Sequence[str]] = None,
         force: bool = False,
+        show: bool = True,
         *args,
         **kwargs,
     ) -> plotly.graph_objs._figure.Figure:
@@ -186,6 +187,11 @@ class InteractiveVisualization:
 
         force: bool, optional
             force to rerun the embedding. Defaults to False.
+
+        show: bool, optional
+            display the figure with fig.show(). Set to False in batch
+            runs that only save to `filename`, so no browser is opened.
+            Defaults to True.
 
         *args: Optional[Sequence[Any]], optional
             additional positional arguments for px.scatter.
@@ -261,7 +267,11 @@ class InteractiveVisualization:
                 model = TSNE(random_state=0)
                 transformed_matrix = model.fit_transform(matrix)
             if method == "umap":
-                model = umap.UMAP(random_state=0, n_neighbors=30, min_dist=0.0)
+                # n_jobs=1: a fixed random_state forces serial UMAP anyway;
+                # setting it explicitly avoids the "n_jobs overridden" warning.
+                model = umap.UMAP(
+                    random_state=0, n_neighbors=30, min_dist=0.0, n_jobs=1
+                )
                 transformed_matrix = model.fit_transform(matrix)
 
             if isinstance(use_rep, str):
@@ -291,7 +301,8 @@ class InteractiveVisualization:
             *args,
             **kwargs,
         )
-        fig.show()
+        if show:
+            fig.show()
 
         if filename:
             if filename.endswith("html"):

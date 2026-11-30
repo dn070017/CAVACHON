@@ -439,6 +439,7 @@ class Workflow:
                 width=800,
                 height=760,
                 filename=f"{outdir}/{file_label}",
+                show=False,
             )
 
     def visualize_knn(self, use_cluster, n_neighbors) -> None:

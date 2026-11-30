@@ -726,6 +726,7 @@ def visualize_two(adata, use_rep: str, method: str, y_label: str, cluster_label:
         color_discrete_map=color_discrete_map,
         width=800,
         height=800,
+        show=False,
     )
     print(f"  -> Visualizing {modality}:{use_rep} ({method}) colored by {cluster_label} -> {f2}")
     InteractiveVisualization.embedding(
@@ -738,6 +739,7 @@ def visualize_two(adata, use_rep: str, method: str, y_label: str, cluster_label:
         color_discrete_map=color_discrete_map,
         width=800,
         height=800,
+        show=False,
     )
     files = [f1, f2]
     if mdata is not None:
