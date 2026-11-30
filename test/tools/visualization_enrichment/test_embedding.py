@@ -50,6 +50,11 @@ class TestMethods:
         assert fig.layout.title.text == "z"
         assert len(figure_io.show.calls) == 1
 
+    def test_show_false_does_not_display(self, adata, figure_io):
+        # batch runs only save the file; fig.show() would open a browser
+        InteractiveVisualization.embedding(adata, method="pca", show=False)
+        assert len(figure_io.show.calls) == 0
+
     def test_tsne_uses_reducer_with_random_state(self, adata, reducers):
         fig = InteractiveVisualization.embedding(adata, method="tsne")
 
@@ -66,7 +71,7 @@ class TestMethods:
         fig = InteractiveVisualization.embedding(adata, method="umap")
 
         reducers.UMAP.assert_called_once_with(
-            random_state=0, n_neighbors=30, min_dist=0.0
+            random_state=0, n_neighbors=30, min_dist=0.0, n_jobs=1
         )
         assert fig.layout.xaxis.title.text == "Umap 1"
         np.testing.assert_allclose(adata.obsm["z_umap"], adata.obsm["z"][:, :2] * 10)

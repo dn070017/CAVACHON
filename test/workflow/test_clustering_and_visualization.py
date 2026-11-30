@@ -154,6 +154,7 @@ def test_visualize_embedding_arguments_and_filename(deps, makedirs, interactive,
         width=800,
         height=760,
         filename=f"/out/embeddings/z_comp_of_rna_colored_with_cell_type_umap.{ext}",
+        show=False,
     )
     kwargs = deps.InteractiveVisualization.embedding.call_args.kwargs
     # the modality AnnData itself (so obsm written by the plot persists)
