@@ -116,6 +116,10 @@ class Workflow:
             self.predict()
             self.load_model_weights()
         if self.config.training.train:
+            # predict() above (load_weights) froze the whole model; the
+            # training scheduler only toggles components, so without this
+            # Keras sees no trainable variables
+            self.model.trainable = True
             self.train_model()
         self.predict()
 
