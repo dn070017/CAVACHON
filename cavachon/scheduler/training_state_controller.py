@@ -226,6 +226,22 @@ class TrainingStateController:
                 if stochastic is not None:
                     stochastic.assign(1.0 if value else 0.0)
 
+    def set_other_samplers_deterministic(self, component_name: str) -> None:
+        """Make the z and z_hat samplers of every component except
+        ``component_name`` return their posterior means, so the frozen
+        parents pass deterministic z and z_hat to the component being
+        trained. The z sampler of ``component_name`` is made stochastic;
+        its z_hat sampler is left as it is (the z_hat phases set it)."""
+        for name, component in self.model.components.items():
+            if name == component_name:
+                component.z_sampler.stochastic.assign(1.0)
+                continue
+            for attr in ("z_sampler", "z_hat_sampler"):
+                sampler = getattr(component, attr, None)
+                stochastic = getattr(sampler, "stochastic", None)
+                if stochastic is not None:
+                    stochastic.assign(0.0)
+
     def set_z_hat_sampler_stochastic(self, component_name: str) -> None:
         """Make the z_hat sampler of one component stochastic."""
         self.model.components[component_name].z_hat_sampler.stochastic.assign(1.0)

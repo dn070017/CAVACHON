@@ -480,6 +480,7 @@ def _z_hat_setup(fakes, **cfg):
 class TestZHatPhases:
     def test_sampler_flags_during_and_after_training(self, fakes, dataset):
         s, model, _ = _z_hat_setup(fakes)
+        s.deterministic_parents = False
         # flags stored in loaded weights must not leak into training
         model.components["B"].z_sampler.stochastic.assign(0.0)
         model.components["B"].z_hat_sampler.stochastic.assign(1.0)
@@ -498,6 +499,36 @@ class TestZHatPhases:
         for comp in model.components.values():
             assert float(comp.z_sampler.stochastic) == 0.0
             assert float(comp.z_hat_sampler.stochastic) == 0.0
+
+    def test_deterministic_parents_sampler_flags(self, fakes, dataset):
+        s, model, _ = _z_hat_setup(fakes)
+        assert s.deterministic_parents is True  # the default
+        # A's z_hat sampler stochastic (e.g. from loaded weights) must be
+        # switched off while B trains
+        model.components["A"].z_hat_sampler.stochastic.assign(1.0)
+        s.fit(dataset, epochs=5)
+        trained = [c.state for c in model.fit_calls]
+        # phase 0 trains A: A samples z, frozen B is deterministic
+        assert trained[0]["A"]["z_stochastic"] == 1.0
+        assert trained[0]["B"]["z_stochastic"] == 0.0
+        # phases 1-3 train B: parent A passes posterior means of z and z_hat
+        for st in trained[1:]:
+            assert st["A"]["z_stochastic"] == 0.0
+            assert st["A"]["stochastic"] == 0.0
+            assert st["B"]["z_stochastic"] == 1.0
+        # B's own z_hat still follows its phases
+        assert [st["B"]["stochastic"] for st in trained] == [0.0, 0.0, 1.0, 1.0]
+        # training completed: posterior means
+        for comp in model.components.values():
+            assert float(comp.z_sampler.stochastic) == 0.0
+            assert float(comp.z_hat_sampler.stochastic) == 0.0
+
+    def test_parents_sample_when_disabled(self, fakes, dataset):
+        s, model, _ = _z_hat_setup(fakes)
+        s.deterministic_parents = False
+        s.fit(dataset, epochs=5)
+        for call in model.fit_calls[1:]:
+            assert call.state["A"]["z_stochastic"] == 1.0
 
     def test_z_hat_kmeans_only_at_annealing_when_annealing_runs(self, fakes, dataset):
         s, model, _ = _z_hat_setup(fakes, enable_kmeans_init=True)

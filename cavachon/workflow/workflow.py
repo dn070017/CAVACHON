@@ -308,6 +308,7 @@ class Workflow:
             outdir=self.config.io.outdir,
             distribution_names=self.distribution_names,
             batch_effect_colnames=self.batch_effect_colnames,
+            deterministic_parents=self.config.training.deterministic_parents,
         )
 
         return

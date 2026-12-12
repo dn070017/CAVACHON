@@ -93,6 +93,7 @@ class SequentialTrainingScheduler:
         outdir: Optional[str] = None,
         distribution_names: Optional[Mapping[str, str]] = None,
         batch_effect_colnames: Optional[Mapping[str, List[str]]] = None,
+        deterministic_parents: bool = True,
     ):
         """Constructor for SequentialTrainingScheduler.
 
@@ -123,6 +124,13 @@ class SequentialTrainingScheduler:
         outdir, distribution_names, batch_effect_colnames: optional
             kept for the workflow's call; not used.
 
+        deterministic_parents: bool, optional
+            if True, the components that are not being trained (the
+            frozen parents) pass their posterior means of z and z_hat
+            instead of samples to the component being trained. If
+            False, parents pass sampled z, and sampled z_hat once their
+            z_hat is stochastic. Defaults to True.
+
         """
         self.model = model
         self.mdata = mdata
@@ -143,6 +151,7 @@ class SequentialTrainingScheduler:
         self.output_dir = outdir
         self.distribution_names = distribution_names
         self.batch_effect_colnames = batch_effect_colnames
+        self.deterministic_parents = deterministic_parents
 
         self.state = TrainingStateController(model, self.modality_weight)
         self.prior_initializer = GMMPriorInitializer(
@@ -344,6 +353,10 @@ class SequentialTrainingScheduler:
             if phase.reset_before:
                 self.state.train_only([phase.component_name])
                 self._compile_model()
+            if self.deterministic_parents:
+                # before setup, which may make the z_hat of the trained
+                # component stochastic
+                self.state.set_other_samplers_deterministic(phase.component_name)
             phase.setup()
 
             fit_kwargs = deepcopy(dict(kwargs))

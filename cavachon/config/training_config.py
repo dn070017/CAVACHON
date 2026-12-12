@@ -117,6 +117,9 @@ class TrainingConfig(BaseConfigModel):
     z_hat_kl_weight: float = Field(default=1.0, ge=0)
     train: bool = True
     early_stopping: Union[bool, EarlyStoppingConfig] = True
+    # frozen parents pass their posterior means (not samples) of z and
+    # z_hat to the component being trained
+    deterministic_parents: bool = True
 
     @field_validator("kl_annealing_ratio")
     @classmethod

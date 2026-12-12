@@ -687,6 +687,11 @@ The configs for the training process. See also [Optimizer](#optimizer).
     * `mode`: `min`, `max` or `auto`. Defaults to `min`.
     * `patience`: epochs without improvement before stopping. Defaults to `25`.
     * `min_delta`: minimum change of the monitored quantity (in its own units) that counts as an improvement. Defaults to `5`.
+* `deterministic_parents`:
+  * required: `False`.
+  * defaults: `True`.
+  * type: `bool`.
+  * description: if `true`, while a component is trained, its frozen parents (and every other component) pass their posterior means of `z` and `z_hat` to it instead of samples. The component being trained still samples its own `z`, and its own `z_hat` in the z_hat annealing and training phases. If `false`, parents pass sampled `z`, and sampled `z_hat` once their z_hat annealing phase has run.
 * `max_regular_training_epochs`:
   * required: `False`.
   * defaults: `500`.

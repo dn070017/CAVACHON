@@ -16,6 +16,7 @@ def make_workflow():
         training=SimpleNamespace(
             optimizer=SimpleNamespace(name="adam", learning_rate=5e-4),
             early_stopping=True,
+            deterministic_parents=True,
         ),
         io=SimpleNamespace(outdir="/out"),
     )
@@ -43,6 +44,7 @@ def test_scheduler_receives_distribution_names_and_batch_effect_colnames(monkeyp
         "outdir": "/out",
         "distribution_names": wf.distribution_names,
         "batch_effect_colnames": wf.batch_effect_colnames,
+        "deterministic_parents": True,
     }
     assert wf.train_scheduler is scheduler_cls.return_value
 
@@ -55,5 +57,10 @@ def test_keyword_names_match_scheduler_signature():
     )
 
     params = inspect.signature(SequentialTrainingScheduler.__init__).parameters
-    for name in ("outdir", "distribution_names", "batch_effect_colnames"):
+    for name in (
+        "outdir",
+        "distribution_names",
+        "batch_effect_colnames",
+        "deterministic_parents",
+    ):
         assert name in params

@@ -21,6 +21,7 @@ def test_defaults():
     assert t.z_hat_kl_weight == 1.0
     assert t.train is True
     assert t.early_stopping is True
+    assert t.deterministic_parents is True
 
 
 def test_optimizer_not_shared():
