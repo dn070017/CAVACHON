@@ -89,6 +89,7 @@ class AttributionAnalysis:
         steps: int = 10,
         selected_variables: Optional[Sequence[str]] = None,
         batch_size: int = 128,
+        reduce_features: bool = False,
     ) -> np.ndarray:
         """Compute the integrated gradients of ∂rho_m/∂z_m.
 
@@ -122,10 +123,19 @@ class AttributionAnalysis:
         batch_size: int, optional
             batch size used for the forward pass. Defaults to 128
 
+        reduce_features: bool, optional
+            replace the features by the mean absolute attribution over
+            them, per batch, so only (batch_size, n_latent_dims, 1) is
+            kept per batch instead of (batch_size, n_latent_dims,
+            n_features). The absolute value is taken after the
+            integration over the steps. Defaults to False.
+
         Returns
         -------
         np.ndarray
-            integrated gradients of ∂rho_m/∂z_m.
+            integrated gradients of ∂rho_m/∂z_m, with shape (n_cells,
+            n_latent_dims, n_features), or (n_cells, n_latent_dims, 1)
+            with ``reduce_features``.
 
         Raises
         ------
@@ -201,6 +211,11 @@ class AttributionAnalysis:
                     else:
                         unintegrated_gradients_batch += scaled_gradients
 
+            if reduce_features:
+                # after the step loop: |.| of the integrated gradient
+                unintegrated_gradients_batch = tf.reduce_mean(
+                    tf.math.abs(unintegrated_gradients_batch), axis=-1, keepdims=True
+                )
             integrated_gradients.append(unintegrated_gradients_batch)
         integrated_gradients = tf.concat(integrated_gradients, axis=0)
 

@@ -210,11 +210,28 @@ def test_conditional_attribution_one_plot_per_wrt(deps, makedirs):
         merged.call_args_list
         == [mock.call(wf.mdata, "cluster_child", wf.batch_effect_colnames)] * 2
     )
-    calls = deps.InteractiveVisualization.attribution_score.call_args_list
-    assert len(calls) == 2
-    for call, wrt in zip(calls, ["parent", "child"]):
-        title = f"RNA child attribution wrt {wrt} colored by cluster_child"
-        assert call == mock.call(
+    iv = deps.InteractiveVisualization
+    computed = iv.compute_attribution_scores_per_dim
+    assert computed.call_args_list == [
+        mock.call(
+            mdata=merged.return_value,
+            model=wf.model,
+            component="child",
+            modality="RNA",
+            with_respect_to=[wrt],
+            batch_size=8,
+            batch_effect_colnames=wf.batch_effect_colnames,
+            distribution_names=wf.distribution_names,
+            batch_effect_encoders=wf.dataloader.batch_effect_encoders,
+            reduce_features=True,
+        )
+        for wrt in ["parent", "child"]
+    ]
+    bar_calls = iv.attribution_score.call_args_list
+    heatmap_calls = iv.attribution_score_per_dim.call_args_list
+    assert len(bar_calls) == len(heatmap_calls) == 2
+    for bar, heatmap, wrt in zip(bar_calls, heatmap_calls, ["parent", "child"]):
+        common = dict(
             mdata=merged.return_value,
             model=wf.model,
             component="child",
@@ -222,14 +239,30 @@ def test_conditional_attribution_one_plot_per_wrt(deps, makedirs):
             with_respect_to=[wrt],
             use_cluster="cluster_child",
             batch_size=8,
-            title=title,
             batch_effect_colnames=wf.batch_effect_colnames,
             distribution_names=wf.distribution_names,
             batch_effect_encoders=wf.dataloader.batch_effect_encoders,
-            width=800,
             height=760,
-            filename=f"/out/attribution/rna_child_attribution_wrt_{wrt}_colored_by_cluster_child.html",
             show=False,
+            reduce_features=True,
+            # both plots reuse the one computation
+            scores_per_dim=computed.return_value,
+        )
+        title = f"RNA child attribution wrt {wrt} colored by cluster_child"
+        assert bar == mock.call(
+            **common,
+            title=title,
+            width=800,
+            filename=f"/out/attribution/rna_child_attribution_wrt_{wrt}_colored_by_cluster_child.html",
+        )
+        per_dim_title = (
+            f"RNA child attribution wrt {wrt} per dimension by cluster_child"
+        )
+        assert heatmap == mock.call(
+            **common,
+            title=per_dim_title,
+            width=1000,
+            filename=f"/out/attribution/rna_child_attribution_wrt_{wrt}_per_dimension_by_cluster_child.html",
         )
 
 
@@ -239,7 +272,9 @@ def test_conditional_attribution_empty_wrt_or_config(deps, makedirs):
     wf = make_workflow(config)
     wf.visualize_conditional_attribution_scores()
 
+    deps.InteractiveVisualization.compute_attribution_scores_per_dim.assert_not_called()
     deps.InteractiveVisualization.attribution_score.assert_not_called()
+    deps.InteractiveVisualization.attribution_score_per_dim.assert_not_called()
     deps.AnnDataUtils.merge_mdata_on_obs_annotation.assert_not_called()
 
 

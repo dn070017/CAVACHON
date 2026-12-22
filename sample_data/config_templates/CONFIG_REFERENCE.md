@@ -385,7 +385,7 @@ The config for differential attribution analysis, which computes Integrated-Grad
 [back to top](#config-hierarchy)
 &nbsp;
 ## Conditional Attribution Scores
-The config for conditional attribution scores
+The config for conditional attribution scores. For each `with_respect_to` component, the integrated gradients of the decoded modality are computed once (averaged as absolute values over the features, per batch, so the cells x latent dims x features attributions are never kept) and two figures are written to `<outdir>/attribution`: a bar plot of the mean attribution per cluster (averaged over the latent dimensions too), and a heatmap of the attribution per latent dimension (x-axis: clusters, y-axis: latent dimensions).
 * `modality`:
   * required: `True`
   * type: `str`

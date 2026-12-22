@@ -867,11 +867,31 @@ class Workflow:
             for wrt in with_respect_to:
                 title = f"{modality_name} {component} attribution wrt {wrt} colored by {use_cluster}"
                 file_label = f"{title}.html".lower().replace(" ", "_")
+                per_dim_title = f"{modality_name} {component} attribution wrt {wrt} per dimension by {use_cluster}"
+                per_dim_file_label = f"{per_dim_title}.html".lower().replace(" ", "_")
                 assert self.dataloader is not None
+                mdata = AnnDataUtils.merge_mdata_on_obs_annotation(
+                    self.mdata, use_cluster, self.batch_effect_colnames
+                )
+                # computed once for the bar plot and the per-dimension
+                # heatmap; only the per cell x dim score is plotted, so
+                # the cells x dims x features attributions are not kept
+                scores_per_dim = (
+                    InteractiveVisualization.compute_attribution_scores_per_dim(
+                        mdata=mdata,
+                        model=self.model,
+                        component=component,
+                        modality=modality_name,
+                        with_respect_to=[wrt],
+                        batch_size=batch_size,
+                        batch_effect_colnames=self.batch_effect_colnames,
+                        distribution_names=self.distribution_names,
+                        batch_effect_encoders=self.dataloader.batch_effect_encoders,
+                        reduce_features=True,
+                    )
+                )
                 InteractiveVisualization.attribution_score(
-                    mdata=AnnDataUtils.merge_mdata_on_obs_annotation(
-                        self.mdata, use_cluster, self.batch_effect_colnames
-                    ),
+                    mdata=mdata,
                     model=self.model,
                     component=component,
                     modality=modality_name,
@@ -886,4 +906,25 @@ class Workflow:
                     height=760,
                     filename=f"{outdir}/{file_label}",
                     show=False,
+                    reduce_features=True,
+                    scores_per_dim=scores_per_dim,
+                )
+                InteractiveVisualization.attribution_score_per_dim(
+                    mdata=mdata,
+                    model=self.model,
+                    component=component,
+                    modality=modality_name,
+                    with_respect_to=[wrt],
+                    use_cluster=use_cluster,
+                    batch_size=batch_size,
+                    title=per_dim_title,
+                    batch_effect_colnames=self.batch_effect_colnames,
+                    distribution_names=self.distribution_names,
+                    batch_effect_encoders=self.dataloader.batch_effect_encoders,
+                    width=1000,
+                    height=760,
+                    filename=f"{outdir}/{per_dim_file_label}",
+                    show=False,
+                    reduce_features=True,
+                    scores_per_dim=scores_per_dim,
                 )

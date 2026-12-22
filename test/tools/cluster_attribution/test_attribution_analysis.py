@@ -167,6 +167,50 @@ def test_integrated_gradient_shape_and_selection(attr_fakes):
     np.testing.assert_allclose(sel.numpy(), full.numpy()[..., [3, 0]], rtol=1e-6)
 
 
+def test_integrated_gradient_reduce_features_is_mean_abs_over_features(attr_fakes):
+    # f = z**2 @ A: signs differ across features, so mean |IG| differs
+    # from |mean IG|; the reduced tensor keeps a feature axis of size 1
+    analysis, _, _ = single_component_setup(
+        attr_fakes, decoder_fn=lambda z: tf.square(z) @ tf.constant(DEC_A)
+    )
+    full = analysis.compute_integrated_gradient("c", "rna", "c", steps=4).numpy()
+    reduced = analysis.compute_integrated_gradient(
+        "c", "rna", "c", steps=4, reduce_features=True
+    ).numpy()
+    assert reduced.shape == (3, 2, 1)
+    np.testing.assert_allclose(
+        reduced, np.abs(full).mean(axis=-1, keepdims=True), rtol=1e-6
+    )
+    assert not np.allclose(reduced, np.abs(full.mean(axis=-1, keepdims=True)))
+
+
+def test_integrated_gradient_reduce_features_with_selection(attr_fakes):
+    analysis, _, _ = single_component_setup(attr_fakes)
+    full = analysis.compute_integrated_gradient("c", "rna", "c", steps=4).numpy()
+    reduced = analysis.compute_integrated_gradient(
+        "c",
+        "rna",
+        "c",
+        steps=4,
+        selected_variables=["gene3", "gene0"],
+        reduce_features=True,
+    ).numpy()
+    np.testing.assert_allclose(
+        reduced, np.abs(full[..., [3, 0]]).mean(axis=-1, keepdims=True), rtol=1e-6
+    )
+
+
+def test_integrated_gradient_reduce_features_batch_size_invariant(attr_fakes):
+    analysis, _, _ = single_component_setup(attr_fakes)
+    a = analysis.compute_integrated_gradient(
+        "c", "rna", "c", steps=3, batch_size=1, reduce_features=True
+    )
+    b = analysis.compute_integrated_gradient(
+        "c", "rna", "c", steps=3, batch_size=128, reduce_features=True
+    )
+    np.testing.assert_allclose(a.numpy(), b.numpy(), rtol=1e-6)
+
+
 def test_integrated_gradient_batch_size_invariant(attr_fakes):
     analysis, _, _ = single_component_setup(attr_fakes)
     a = analysis.compute_integrated_gradient("c", "rna", "c", steps=3, batch_size=1)

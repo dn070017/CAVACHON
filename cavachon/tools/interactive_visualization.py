@@ -436,6 +436,8 @@ class InteractiveVisualization:
         distribution_names: Optional[Dict[str, str]] = None,
         batch_effect_encoders=dict(),
         show: bool = True,
+        reduce_features: bool = True,
+        scores_per_dim: Optional[Sequence[tf.Tensor]] = None,
         **kwargs,
     ) -> Tuple[List[plotly.graph_objs._figure.Figure], List[tf.Tensor]]:
         """Create interactive visualization for attribution score.
@@ -500,6 +502,21 @@ class InteractiveVisualization:
             runs that only save to `filename`, so no browser is opened.
             Defaults to True.
 
+        reduce_features: bool, optional
+            let AttributionAnalysis.compute_integrated_gradient average
+            the absolute attributions over the features per batch, so
+            the (n_cells, n_latent_dims, n_features) tensor is never
+            kept. The score is the same either way: the mean absolute
+            attribution over latent dimensions and features. Defaults
+            to True.
+
+        scores_per_dim: Sequence[tf.Tensor], optional
+            precomputed output of compute_attribution_scores_per_dim
+            for the same `with_respect_to`, so the integrated gradients
+            are not computed again (e.g. when the per-dimension heatmap
+            of attribution_score_per_dim is drawn too). Defaults to
+            None: computed here.
+
         **kwargs: Optional[Mapping[str, Any]], optional
             additional arguments for fig.update_layout.
 
@@ -512,31 +529,28 @@ class InteractiveVisualization:
             attribution scores for each `with_respect_to` variable.
         """
 
-        analysis = AttributionAnalysis(
-            mdata,
-            model,
-            batch_effect_colnames,
-            distribution_names,
-            batch_effect_encoders,
+        if scores_per_dim is None:
+            scores_per_dim = (
+                InteractiveVisualization.compute_attribution_scores_per_dim(
+                    mdata=mdata,
+                    model=model,
+                    component=component,
+                    modality=modality,
+                    with_respect_to=with_respect_to,
+                    steps=steps,
+                    selected_variables=selected_variables,
+                    batch_size=batch_size,
+                    batch_effect_colnames=batch_effect_colnames,
+                    distribution_names=distribution_names,
+                    batch_effect_encoders=batch_effect_encoders,
+                    reduce_features=reduce_features,
+                )
+            )
+        # mean |.| over latent dims and features
+        attribution_scores = [tf.reduce_mean(s, axis=1) for s in scores_per_dim]
+        normalization_factor = InteractiveVisualization.attribution_normalization(
+            attribution_scores
         )
-        attribution_scores = []
-        for wrt in with_respect_to:
-            _attribution_score = analysis.compute_integrated_gradient(
-                component=component,
-                modality=modality,
-                with_respect_to=wrt,
-                steps=steps,
-                selected_variables=selected_variables,
-                batch_size=batch_size,
-            )
-            attribution_scores.append(
-                tf.reduce_mean(tf.math.abs(_attribution_score), axis=[1, 2])
-            )
-
-        if len(attribution_scores) > 1:
-            normalization_factor = tf.reduce_sum(tf.stack(attribution_scores), axis=0)
-        else:
-            normalization_factor = tf.ones_like(attribution_scores[0])
 
         figs = []
         for wrt, _attribution_score in zip(with_respect_to, attribution_scores):
@@ -589,6 +603,198 @@ class InteractiveVisualization:
             return filename
         stem, extension = os.path.splitext(filename)
         return f"{stem}_{wrt.replace('/', '_')}{extension}"
+
+    @staticmethod
+    def compute_attribution_scores_per_dim(
+        mdata: mu.MuData,
+        model: tf.keras.Model,
+        component: str,
+        modality: str,
+        with_respect_to: Sequence[str],
+        steps: int = 10,
+        selected_variables: Optional[Sequence[str]] = None,
+        batch_size: int = 128,
+        batch_effect_colnames: Optional[Dict[str, List[str]]] = None,
+        distribution_names: Optional[Dict[str, str]] = None,
+        batch_effect_encoders=dict(),
+        reduce_features: bool = True,
+    ) -> List[tf.Tensor]:
+        """Mean absolute integrated gradient over the features, per cell
+        and latent dimension, for each `with_respect_to` variable. This
+        is what attribution_score (which also averages over the
+        dimensions) and attribution_score_per_dim plot; compute it once
+        and pass it to both as `scores_per_dim`.
+
+        Parameters
+        ----------
+        mdata, model, component, modality, with_respect_to, steps,
+        selected_variables, batch_size, batch_effect_colnames,
+        distribution_names, batch_effect_encoders, reduce_features:
+            see attribution_score.
+
+        Returns
+        -------
+        List[tf.Tensor]
+            one (n_cells, n_latent_dims) tensor for each
+            `with_respect_to` variable.
+        """
+        analysis = AttributionAnalysis(
+            mdata,
+            model,
+            batch_effect_colnames,
+            distribution_names,
+            batch_effect_encoders,
+        )
+        scores_per_dim = []
+        for wrt in with_respect_to:
+            integrated_gradient = analysis.compute_integrated_gradient(
+                component=component,
+                modality=modality,
+                with_respect_to=wrt,
+                steps=steps,
+                selected_variables=selected_variables,
+                batch_size=batch_size,
+                reduce_features=reduce_features,
+            )
+            # mean |.| over the features (a no-op on the size-1 axis when
+            # reduce_features already averaged it)
+            scores_per_dim.append(
+                tf.reduce_mean(tf.math.abs(integrated_gradient), axis=-1)
+            )
+        return scores_per_dim
+
+    @staticmethod
+    def attribution_normalization(attribution_scores: Sequence[tf.Tensor]) -> tf.Tensor:
+        """Per-cell normalization factor of the attribution scores (one
+        (n_cells,) tensor per `with_respect_to` variable): their sum
+        when there are several, so each cell's scores sum to one, and
+        ones for a single variable (raw scores)."""
+        if len(attribution_scores) > 1:
+            return tf.reduce_sum(tf.stack(attribution_scores), axis=0)
+        return tf.ones_like(attribution_scores[0])
+
+    @staticmethod
+    def attribution_score_per_dim(
+        mdata: mu.MuData,
+        model: tf.keras.Model,
+        component: str,
+        modality: str,
+        with_respect_to: List[str],
+        use_cluster: str,
+        steps: int = 10,
+        selected_variables: Optional[Sequence[str]] = None,
+        batch_size: int = 128,
+        filename: Optional[str] = None,
+        title: str = "Attribution Score Analysis per Dimension",
+        batch_effect_colnames: Optional[Dict[str, List[str]]] = None,
+        distribution_names: Optional[Dict[str, str]] = None,
+        batch_effect_encoders=dict(),
+        show: bool = True,
+        reduce_features: bool = True,
+        scores_per_dim: Optional[Sequence[tf.Tensor]] = None,
+        **kwargs,
+    ) -> Tuple[List[plotly.graph_objs._figure.Figure], List[tf.Tensor]]:
+        """Heatmap of the attribution score per latent dimension: the
+        mean absolute integrated gradient over the features, averaged
+        over the cells of each cluster (x-axis: clusters, y-axis:
+        latent dimensions of `with_respect_to`). With several
+        `with_respect_to` variables, each cell's scores are divided by
+        the same factor as in attribution_score, so the mean over the
+        dimensions of a heatmap column is the bar of attribution_score.
+
+        Parameters
+        ----------
+        mdata, model, component, modality, with_respect_to, use_cluster,
+        steps, selected_variables, batch_size, batch_effect_colnames,
+        distribution_names, batch_effect_encoders, show,
+        reduce_features, scores_per_dim:
+            see attribution_score.
+
+        filename: Optional[str], optional
+            filename to save the figure. None if disable saving. With
+            more than one `with_respect_to`, each figure is saved with
+            the variable appended to the name. Defaults to None.
+
+        title: str, optional
+            title for the figure. Defaults to 'Attribution Score
+            Analysis per Dimension'.
+
+        **kwargs: Optional[Mapping[str, Any]], optional
+            additional arguments for fig.update_layout.
+
+        Returns
+        -------
+        List[plotly.graph_objs._figure.Figure]
+            interactive figure objects.
+
+        List[tf.Tensor]
+            (n_cells, n_latent_dims) attribution scores for each
+            `with_respect_to` variable (before normalization).
+        """
+        if scores_per_dim is None:
+            scores_per_dim = (
+                InteractiveVisualization.compute_attribution_scores_per_dim(
+                    mdata=mdata,
+                    model=model,
+                    component=component,
+                    modality=modality,
+                    with_respect_to=with_respect_to,
+                    steps=steps,
+                    selected_variables=selected_variables,
+                    batch_size=batch_size,
+                    batch_effect_colnames=batch_effect_colnames,
+                    distribution_names=distribution_names,
+                    batch_effect_encoders=batch_effect_encoders,
+                    reduce_features=reduce_features,
+                )
+            )
+        normalization_factor = InteractiveVisualization.attribution_normalization(
+            [tf.reduce_mean(s, axis=1) for s in scores_per_dim]
+        )
+        clusters = np.asarray(mdata[modality].obs[use_cluster])
+        # same order as the groups of the attribution_score bar plot
+        unique_clusters = pd.Series(clusters).value_counts().sort_index().index
+
+        figs = []
+        for wrt, scores in zip(with_respect_to, scores_per_dim):
+            normalized = (scores / normalization_factor[:, None]).numpy()
+            n_dims = normalized.shape[1]
+            dim_labels = [f"{wrt} dim {d}" for d in range(n_dims)]
+            # (n_dims, n_clusters): mean over the cells of each cluster
+            heatmap = np.stack(
+                [normalized[clusters == c].mean(axis=0) for c in unique_clusters],
+                axis=1,
+            )
+            fig = go.Figure(
+                go.Heatmap(
+                    z=heatmap,
+                    x=[str(c) for c in unique_clusters],
+                    y=dim_labels,
+                    colorscale="Viridis",
+                    colorbar=dict(title="Attribution Score"),
+                )
+            )
+            fig.update_layout(
+                title=f"{title} ({wrt})",
+                xaxis_title="Cluster",
+                yaxis_title="Latent Dimension",
+                **kwargs,
+            )
+            fig.update_yaxes(autorange="reversed")
+            if show:
+                fig.show()
+
+            if filename:
+                wrt_filename = InteractiveVisualization.attribution_score_filename(
+                    filename, wrt, len(with_respect_to)
+                )
+                if wrt_filename.endswith("html"):
+                    fig.write_html(wrt_filename)
+                else:
+                    fig.write_image(wrt_filename)
+            figs.append(fig)
+
+        return figs, list(scores_per_dim)
 
     @staticmethod
     def differential_attribution_radviz(

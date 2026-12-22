@@ -161,9 +161,38 @@ class TestAttributionScore:
                 steps=4,
                 selected_variables=["v1"],
                 batch_size=16,
+                reduce_features=True,
             )
             for w in ["z1", "z2"]
         ]
+
+    def test_reduce_features_is_passed_through(self, attribution, mdata):
+        InteractiveVisualization.attribution_score(
+            mdata, "MODEL", "comp", "rna", ["z1"], "cluster", reduce_features=False
+        )
+        call = attribution.compute_integrated_gradient.call_args
+        assert call.kwargs["reduce_features"] is False
+
+    def test_feature_reduced_input_gives_the_same_scores(
+        self, iv_deps, attribution, mdata
+    ):
+        # (n, dims, 1) from reduce_features: mean |.| over dims and the
+        # size-1 feature axis is the same score as from the full tensor
+        _, full = InteractiveVisualization.attribution_score(
+            mdata, "MODEL", "comp", "rna", ["z1", "z2"], "cluster"
+        )
+        per_wrt = {
+            w: tf.reduce_mean(tf.abs(ig_tensor(v)), axis=-1, keepdims=True)
+            for w, v in [("z1", [1.0, 3.0, 2.0, 2.0]), ("z2", [3.0, 1.0, 2.0, 6.0])]
+        }
+        attribution.compute_integrated_gradient.side_effect = lambda **kw: per_wrt[
+            kw["with_respect_to"]
+        ]
+        _, reduced = InteractiveVisualization.attribution_score(
+            mdata, "MODEL", "comp", "rna", ["z1", "z2"], "cluster"
+        )
+        for a, b in zip(full, reduced):
+            np.testing.assert_allclose(a.numpy(), b.numpy())
 
     def test_scores_are_mean_abs_and_normalised_across_wrt(self, attribution, mdata):
         figs, scores = InteractiveVisualization.attribution_score(
@@ -344,3 +373,93 @@ class TestDifferentialVolcanoPlot:
         assert [c[1] for c in figure_io.write_html.calls] == [(filename,)] * html
         assert [c[1] for c in figure_io.write_image.calls] == [(filename,)] * image
         assert len(figure_io.show.calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# attribution_score_per_dim
+# ---------------------------------------------------------------------------
+
+
+PER_DIM = tf.constant([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0]])
+
+
+class TestAttributionScorePerDim:
+    def test_heatmap_is_cluster_mean_per_dim(self, iv_deps, mdata):
+        figs, scores = InteractiveVisualization.attribution_score_per_dim(
+            mdata,
+            "MODEL",
+            "comp",
+            "rna",
+            ["z1"],
+            "cluster",
+            scores_per_dim=[PER_DIM],
+            show=False,
+        )
+        # precomputed scores: no integrated gradients here
+        iv_deps.AttributionAnalysis.assert_not_called()
+        heatmap = figs[0].data[0]
+        assert list(heatmap.x) == ["a", "b"]
+        assert list(heatmap.y) == ["z1 dim 0", "z1 dim 1"]
+        # rows: dims, columns: clusters (a: cells 0-1, b: cells 2-3)
+        np.testing.assert_allclose(np.asarray(heatmap.z), [[2.0, 6.0], [3.0, 7.0]])
+        np.testing.assert_allclose(scores[0].numpy(), PER_DIM.numpy())
+
+    def test_computes_mean_abs_over_features_when_not_given(self, attribution, mdata):
+        _, scores = InteractiveVisualization.attribution_score_per_dim(
+            mdata, "MODEL", "comp", "rna", ["z1"], "cluster", show=False
+        )
+        call = attribution.compute_integrated_gradient.call_args
+        assert call.kwargs["reduce_features"] is True
+        # ig_tensor: mean |.| over the features is the value on every dim
+        np.testing.assert_allclose(
+            scores[0].numpy(), np.repeat([[1.0], [3.0], [2.0], [2.0]], 2, axis=1)
+        )
+
+    def test_columns_average_to_the_bar_with_several_wrt(self, attribution, mdata):
+        bars, _ = InteractiveVisualization.attribution_score(
+            mdata, "MODEL", "comp", "rna", ["z1", "z2"], "cluster", show=False
+        )
+        heatmaps, _ = InteractiveVisualization.attribution_score_per_dim(
+            mdata, "MODEL", "comp", "rna", ["z1", "z2"], "cluster", show=False
+        )
+        for bar, heatmap in zip(bars, heatmaps):
+            np.testing.assert_allclose(
+                np.asarray(heatmap.data[0].z).mean(axis=0),
+                [t.y[0] for t in bar.data],
+            )
+
+    def test_attribution_score_uses_given_scores(self, iv_deps, mdata):
+        figs, scores = InteractiveVisualization.attribution_score(
+            mdata,
+            "MODEL",
+            "comp",
+            "rna",
+            ["z1"],
+            "cluster",
+            scores_per_dim=[PER_DIM],
+            show=False,
+        )
+        iv_deps.AttributionAnalysis.assert_not_called()
+        np.testing.assert_allclose(scores[0].numpy(), [1.5, 3.5, 5.5, 7.5])
+        np.testing.assert_allclose([t.y[0] for t in figs[0].data], [2.5, 6.5])
+
+    def test_saved_per_wrt_and_not_shown(self, attribution, mdata, figure_io):
+        figs, _ = InteractiveVisualization.attribution_score_per_dim(
+            mdata,
+            "MODEL",
+            "comp",
+            "rna",
+            ["z1", "z2"],
+            "cluster",
+            filename="a.html",
+            show=False,
+        )
+        assert figure_io.write_html.calls == [
+            (figs[0], ("a_z1.html",), {}),
+            (figs[1], ("a_z2.html",), {}),
+        ]
+        assert figure_io.show.calls == []
+        assert [f.layout.title.text for f in figs] == [
+            "Attribution Score Analysis per Dimension (z1)",
+            "Attribution Score Analysis per Dimension (z2)",
+        ]
