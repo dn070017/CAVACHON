@@ -10,6 +10,7 @@ read off the output values:
     LogTransform : x * 2
     NormalizeLibrarySize : x - 3, and adds '<key>_libsize' = row sum of x
     Binarize : x * 10
+    ComputeBernoulliOffset : x unchanged, adds '<key>_offset' = row sum of x
 
 Each fake appends (class name, key) to a shared call log.
 """
@@ -61,6 +62,18 @@ class FakeBinarize(_KeyModifier):
         return x * 10.0
 
 
+class FakeComputeBernoulliOffset(_KeyModifier):
+    def op(self, x):
+        return x
+
+    def call(self, inputs):
+        out = super().call(inputs)
+        out[f"{self.key}_offset"] = tf.reduce_sum(
+            inputs[self.key], axis=-1, keepdims=True
+        )
+        return out
+
+
 class FakeNormalizeLibrarySize(_KeyModifier):
     def op(self, x):
         return x - 3.0
@@ -79,6 +92,10 @@ def fake_modifier_layers(monkeypatch):
     for path in MODIFIER_MODULES.values():
         monkeypatch.setattr(f"{path}.ToDense", FakeToDense)
     monkeypatch.setattr(f"{MODIFIER_MODULES['bernoulli']}.Binarize", FakeBinarize)
+    monkeypatch.setattr(
+        f"{MODIFIER_MODULES['bernoulli']}.ComputeBernoulliOffset",
+        FakeComputeBernoulliOffset,
+    )
     monkeypatch.setattr(f"{MODIFIER_MODULES['zinb']}.LogTransform", FakeLogTransform)
     monkeypatch.setattr(
         f"{MODIFIER_MODULES['zinb']}.NormalizeLibrarySize", FakeNormalizeLibrarySize

@@ -4,6 +4,7 @@ import tensorflow as tf
 
 from cavachon.environment.constants import Constants
 from cavachon.layers.modifiers.binarize import Binarize
+from cavachon.layers.modifiers.compute_bernoulli_offset import ComputeBernoulliOffset
 from cavachon.layers.modifiers.to_dense import ToDense
 
 
@@ -27,7 +28,10 @@ class IndependentBernoulliModifier(tf.keras.Model):
 
     modifiers: List[tf.keras.layers.Layer]
         list of modifiers that will be applied to the data created from
-        tf.data.Dataset. Defaults to [ToDense, Binarize].
+        tf.data.Dataset. Defaults to [ToDense, Binarize,
+        ComputeBernoulliOffset]: the binarized data, plus the depth
+        offset at `modality_name`_matrix_offset (see
+        ComputeBernoulliOffset), used by the decoder.
 
     See Also
     --------
@@ -49,7 +53,11 @@ class IndependentBernoulliModifier(tf.keras.Model):
         super().__init__()
         self.modality_name = modality_name
         self.modality_key = f"{modality_name}_{Constants.TENSOR_NAME_X}"
-        self.modifiers = [ToDense(self.modality_key), Binarize(self.modality_key)]
+        self.modifiers = [
+            ToDense(self.modality_key),
+            Binarize(self.modality_key),
+            ComputeBernoulliOffset(self.modality_key),
+        ]
 
     def call(self, inputs, training=None, mask=None):
         """Processed the data created from tf.data.Dataset.

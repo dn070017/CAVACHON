@@ -24,6 +24,7 @@ from test.modules.parameterizers.conftest import FakeParameterizerLayer
 
 X = Constants.TENSOR_NAME_X
 L = Constants.TENSOR_NAME_LIBSIZE
+OFF = Constants.TENSOR_NAME_OFFSET
 ZINB = IndependentZeroInflatedNegativeBinomialParameterizer
 
 
@@ -50,20 +51,72 @@ def test_reflection_name_defaults_and_class(
 
 
 class TestBernoulli:
-    def test_logits_pass_through(self, fake_layer):
-        model = IndependentBernoulliParameterizer.make(
-            input_dims=3, event_dims=3, name="b"
-        )
-        x = np.array([[-2.0, 0.0, 3.0]], dtype=np.float32)
-        out = model({X: tf.constant(x)})
-        np.testing.assert_allclose(out.numpy(), x)
+    X = np.array([[-2.0, 0.0, 3.0], [1.0, -30.0, 0.5]], dtype=np.float32)
+    OFFSET = np.array([[np.log(0.05)], [0.0]], dtype=np.float32)
+
+    @staticmethod
+    def cloglog(eta, offset):
+        """logit of p = 1 - exp(-exp(eta + offset)), in float64."""
+        p = -np.expm1(-np.exp(eta.astype(np.float64) + offset))
+        return np.log(p) - np.log1p(-p)
+
+    def test_defaults_require_offset_input(self, fake_layer):
+        model = IndependentBernoulliParameterizer.make(input_dims=3, event_dims=3)
+        assert set(model.input) == {X, OFF}
+        assert model.offset is True
+        assert IndependentBernoulliParameterizer.default_offset is True
+        assert model.size_input_name == OFF
         assert model.exp_transform is False
 
-    def test_attribution_target_is_sigmoid(self, fake_layer):
+    def test_offset_gives_cloglog_logits(self, fake_layer):
         model = IndependentBernoulliParameterizer.make(input_dims=3, event_dims=3)
-        x = np.array([[-2.0, 0.0, 3.0]], dtype=np.float32)
-        att = model.compute_attribution_target({X: tf.constant(x)})
-        np.testing.assert_allclose(att.numpy(), 1 / (1 + np.exp(-x)), rtol=1e-6)
+        out = model({X: tf.constant(self.X), OFF: tf.constant(self.OFFSET)})
+        np.testing.assert_allclose(
+            out.numpy(), self.cloglog(self.X, self.OFFSET), rtol=1e-4, atol=1e-5
+        )
+
+    def test_deeper_cells_get_higher_probabilities(self, fake_layer):
+        model = IndependentBernoulliParameterizer.make(input_dims=3, event_dims=3)
+        eta = tf.constant(np.repeat(self.X[:1], 2, 0))
+        out = model({X: eta, OFF: tf.constant([[np.log(0.01)], [np.log(0.1)]])})
+        assert np.all(out.numpy()[1] > out.numpy()[0])
+
+    def test_offset_gradient_is_finite(self):
+        eta = tf.constant(np.array([[-60.0, -5.0, 0.0, 5.0, 60.0]], dtype=np.float32))
+        with tf.GradientTape() as tape:
+            tape.watch(eta)
+            out = IndependentBernoulliParameterizer.cloglog_logits(
+                [eta, tf.constant([[0.0]])]
+            )
+            total = tf.reduce_sum(out)
+        grad = tape.gradient(total, eta).numpy()
+        assert np.all(np.isfinite(out.numpy())) and np.all(np.isfinite(grad))
+        # inside the bounds the logits grow with eta
+        assert np.all(grad[0, 1:4] > 0)
+
+    def test_without_offset_logits_pass_through(self, fake_layer):
+        model = IndependentBernoulliParameterizer.make(
+            input_dims=3, event_dims=3, name="b", offset=False
+        )
+        out = model({X: tf.constant(self.X)})
+        np.testing.assert_allclose(out.numpy(), self.X)
+        assert set(model.input) == {X}
+        assert model.size_input_name is None
+
+    def test_attribution_target_is_sigmoid_of_cloglog(self, fake_layer):
+        model = IndependentBernoulliParameterizer.make(input_dims=3, event_dims=3)
+        att = model.compute_attribution_target(
+            {X: tf.constant(self.X), OFF: tf.constant(self.OFFSET)}
+        )
+        expected = 1 / (1 + np.exp(-self.cloglog(self.X, self.OFFSET)))
+        np.testing.assert_allclose(att.numpy(), expected, rtol=1e-4, atol=1e-6)
+
+    def test_attribution_target_without_offset_is_sigmoid(self, fake_layer):
+        model = IndependentBernoulliParameterizer.make(
+            input_dims=3, event_dims=3, offset=False
+        )
+        att = model.compute_attribution_target({X: tf.constant(self.X)})
+        np.testing.assert_allclose(att.numpy(), 1 / (1 + np.exp(-self.X)), rtol=1e-6)
 
 
 def _zinb_in(logits, mean, disp):

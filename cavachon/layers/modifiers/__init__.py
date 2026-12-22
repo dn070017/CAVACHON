@@ -1,4 +1,5 @@
 from .binarize import Binarize as Binarize
+from .compute_bernoulli_offset import ComputeBernoulliOffset as ComputeBernoulliOffset
 from .duplicate_matrix import DuplicateMatrix as DuplicateMatrix
 from .exp_transform import ExpTransform as ExpTransform
 from .log_transform import LogTransform as LogTransform

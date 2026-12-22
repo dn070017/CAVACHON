@@ -105,7 +105,14 @@ class Preprocessor(tf.keras.Model):
         for modality_name in modality_names:
             distribution_name = cast(str, distribution_names.get(modality_name))
             modality_key = f"{modality_name}_{Constants.TENSOR_NAME_X}"
-            libsize_key = f"{modality_name}_{Constants.TENSOR_NAME_X}_{Constants.TENSOR_NAME_LIBSIZE}"
+            # per-cell inputs of the decoder, if the modifiers give them
+            size_keys = [
+                f"{modality_name}_{Constants.TENSOR_NAME_X}_{size_name}"
+                for size_name in (
+                    Constants.TENSOR_NAME_LIBSIZE,
+                    Constants.TENSOR_NAME_OFFSET,
+                )
+            ]
             modality_input = tf.keras.Input(
                 shape=(n_vars.get(modality_name),), name=modality_name
             )
@@ -117,8 +124,9 @@ class Preprocessor(tf.keras.Model):
             modifiers = modifiers_class(modality_name=modality_name)
             modifiers_outputs = modifiers(inputs)
 
-            if libsize_key in modifiers_outputs:
-                outputs.setdefault(libsize_key, modifiers_outputs.get(libsize_key))
+            for size_key in size_keys:
+                if size_key in modifiers_outputs:
+                    outputs.setdefault(size_key, modifiers_outputs.get(size_key))
 
             transform_layer = tf.keras.Sequential(
                 [tf.keras.layers.Dense(n_dims, name=f"{name}_{modality_name}_dense")],

@@ -423,7 +423,7 @@ The configs for modalities (or data views) are specified under the field `modali
   * defaults:
     1. `'IndependentBernoulli'` for `type:atac`.
     2. `'IndependentZeroInflatedNegativeBinomial'` for `type:rna`.
-  * description: the data distribution of the modality. Currently supports `'IndependentBernoulli'` and `'IndependentZeroInflatedNegativeBinomial'` (see `cavachon/distributions` for more details).
+  * description: the data distribution of the modality. Currently supports `'IndependentBernoulli'` and `'IndependentZeroInflatedNegativeBinomial'` (see `cavachon/distributions` for more details). Both account for the sequencing depth of each cell in the decoder, so the latents do not have to: `IndependentZeroInflatedNegativeBinomial` scales the mean by the library size, and `IndependentBernoulli` uses a complementary log-log link with a depth offset, `p = 1 - exp(-exp(eta + offset))`, where `offset = log(fraction of the cell's features that are non-zero)`.
 * `h5ad`:
   * required: `False`.
   * type: `str`.
@@ -655,7 +655,7 @@ The configs for the components in the model. See also [Modalities (in Component)
   * required: `False`.
   * defaults: all the `modalities` of the component.
   * type: `List[str]`
-  * description: the modalities the decoders reconstruct, a subset of the component's `modalities`. Only these get a decoder, a data loss and `x_parameters` (`save_x` is ignored for the others), and only they can be used in `differential_analysis`, `hierarchical_differential_analysis`, `conditional_attribution_scores` and `differential_attribution_analysis` of this component. A decoded modality that is not encoded still needs its matrix when its decoder scales by the library size (e.g. `IndependentZeroInflatedNegativeBinomial`): the library size is computed from the matrix with the same preprocessing modifier as when the modality is encoded, so the scaling is the same. The matrix is not given to the encoder.
+  * description: the modalities the decoders reconstruct, a subset of the component's `modalities`. Only these get a decoder, a data loss and `x_parameters` (`save_x` is ignored for the others), and only they can be used in `differential_analysis`, `hierarchical_differential_analysis`, `conditional_attribution_scores` and `differential_attribution_analysis` of this component. A decoded modality that is not encoded still needs its matrix when its decoder takes the sequencing depth (both supported distributions do: the library size for `IndependentZeroInflatedNegativeBinomial`, the depth offset for `IndependentBernoulli`): it is computed from the matrix with the same preprocessing modifier as when the modality is encoded, so the scaling is the same. The matrix is not given to the encoder.
 
 Example: RNA_All reads RNA only but reconstructs both modalities.
 ```yaml

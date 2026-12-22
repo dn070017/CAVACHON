@@ -1,4 +1,4 @@
-from typing import Dict, Mapping
+from typing import Dict, Mapping, Optional
 
 import tensorflow as tf
 
@@ -87,6 +87,15 @@ class Parameterizer(tf.keras.Model):
         self.layer = layer
         self.libsize_scaling = libsize_scaling
         self.exp_transform = exp_transform
+
+    @property
+    def size_input_name(self) -> Optional[str]:
+        """Name of the per-cell input the parameterizer takes besides
+        'matrix': 'libsize' when it scales by the library size, None
+        when it takes none. Subclasses may use another input (e.g.
+        IndependentBernoulliParameterizer takes 'offset'). The
+        preprocessor gives it as `modality_name`_matrix_`name`."""
+        return Constants.TENSOR_NAME_LIBSIZE if self.libsize_scaling else None
 
     def compute_attribution_target(self, inputs: Mapping[str, tf.Tensor]):
         outputs = self.layer(inputs.get(Constants.TENSOR_NAME_X))

@@ -1,6 +1,6 @@
 """End-to-end check of encoder_modalities / decoder_modalities with the
 real Model and Component (no fakes): a ZINB RNA (decoder scales by the
-library size) and a Bernoulli ATAC (decoder takes no library size)."""
+library size) and a Bernoulli ATAC (decoder takes the depth offset)."""
 
 import numpy as np
 import pytest
@@ -58,8 +58,13 @@ def batch():
 
 def test_component_inputs(model):
     inputs = {name: set(c.input) for name, c in model.components.items()}
-    # ATAC (Bernoulli) is decoded by RNA_All but needs no library size
-    assert inputs["RNA_All"] == {"RNA_matrix", "RNA_batch_effect", "ATAC_batch_effect"}
+    # ATAC (Bernoulli) is decoded by RNA_All: its matrix gives the offset
+    assert inputs["RNA_All"] == {
+        "RNA_matrix",
+        "ATAC_matrix",
+        "RNA_batch_effect",
+        "ATAC_batch_effect",
+    }
     # RNA (ZINB) is decoded by ATAC_All: its matrix gives the library size
     assert inputs["ATAC_All"] == {
         "RNA_matrix",
@@ -84,6 +89,27 @@ def test_decoder_only_libsize_is_the_encoded_one(model, batch):
     np.testing.assert_allclose(
         given["RNA_x_parameters"].numpy(),
         outputs["ATAC_All_RNA_x_parameters"].numpy(),
+        rtol=1e-5,
+    )
+
+
+def test_decoder_only_offset_is_the_encoded_one(model, batch):
+    encoded = model.components["ATAC_All"].compute_libsize(batch)["ATAC"]
+    decoder_only = model.components["RNA_All"].compute_libsize(batch)["ATAC"]
+    np.testing.assert_allclose(decoder_only.numpy(), encoded.numpy())
+    # log of the fraction of open features
+    expected = np.log(
+        np.maximum((batch["ATAC_matrix"].numpy() > 0).sum(1, keepdims=True), 1) / N_ATAC
+    )
+    np.testing.assert_allclose(encoded.numpy(), expected, rtol=1e-6)
+
+    outputs = model(model.select_inputs(batch))
+    given = model.components["RNA_All"].decode(
+        batch, outputs["RNA_All_z_hat"], libsize={"ATAC": encoded}
+    )
+    np.testing.assert_allclose(
+        given["ATAC_x_parameters"].numpy(),
+        outputs["RNA_All_ATAC_x_parameters"].numpy(),
         rtol=1e-5,
     )
 

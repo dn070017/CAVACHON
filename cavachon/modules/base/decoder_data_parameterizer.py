@@ -74,15 +74,27 @@ class DecoderDataParameterizer(tf.keras.Model):
             name=f"{self.name}_{Constants.MODULE_X_PARAMETERIZER}",
         )
 
+    @property
+    def size_input_name(self) -> Optional[str]:
+        """Per-cell input of the parameterizer besides 'matrix'
+        ('libsize', 'offset' or None, see
+        Parameterizer.size_input_name). Parameterizers without the
+        property take 'libsize' when they scale by it."""
+        name = getattr(self.x_parameterizer, "size_input_name", None)
+        if name is None and getattr(self.x_parameterizer, "libsize_scaling", False):
+            name = Constants.TENSOR_NAME_LIBSIZE
+        return name
+
     def compute_attribution_target(self, inputs: tf.Tensor):
         result = self.backbone_network(
             inputs.get(Constants.TENSOR_NAME_X), training=False
         )
         x_parameterizer_inputs: Dict[str, tf.Tensor] = dict()
         x_parameterizer_inputs.setdefault(Constants.TENSOR_NAME_X, result)
-        if self.x_parameterizer.libsize_scaling:
+        size_input_name = self.size_input_name
+        if size_input_name is not None:
             x_parameterizer_inputs.setdefault(
-                Constants.TENSOR_NAME_LIBSIZE, inputs.get(Constants.TENSOR_NAME_LIBSIZE)
+                size_input_name, inputs.get(size_input_name)
             )
 
         return self.x_parameterizer.compute_attribution_target(x_parameterizer_inputs)
@@ -99,7 +111,8 @@ class DecoderDataParameterizer(tf.keras.Model):
         ----------
         inputs: Mapping[str, tf.Tensor]
             inputs Tensors for the decoder, where keys are 'matrix' and
-            'libsize' (if applicable). (by defaults, expect the outputs
+            the per-cell input of the parameterizer, if it takes one
+            ('libsize' or 'offset', see Parameterizer.size_input_name). (by defaults, expect the outputs
             by HierarchicalEncoder)
 
         training: bool, optional
@@ -120,9 +133,10 @@ class DecoderDataParameterizer(tf.keras.Model):
         )
         x_parameterizer_inputs: Dict[str, tf.Tensor] = dict()
         x_parameterizer_inputs.setdefault(Constants.TENSOR_NAME_X, result)
-        if self.x_parameterizer.libsize_scaling:
+        size_input_name = self.size_input_name
+        if size_input_name is not None:
             x_parameterizer_inputs.setdefault(
-                Constants.TENSOR_NAME_LIBSIZE, inputs.get(Constants.TENSOR_NAME_LIBSIZE)
+                size_input_name, inputs.get(size_input_name)
             )
         result = self.x_parameterizer(
             x_parameterizer_inputs, training=training, mask=mask

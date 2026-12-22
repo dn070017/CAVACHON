@@ -1,7 +1,7 @@
 """Unit tests for cavachon.modules.preprocessors.modifiers.*.
 
-Mocked: ToDense, LogTransform, NormalizeLibrarySize, Binarize
-(cavachon.layers.modifiers) -> arithmetic fakes from conftest.
+Mocked: ToDense, LogTransform, NormalizeLibrarySize, Binarize,
+ComputeBernoulliOffset (cavachon.layers.modifiers) -> arithmetic fakes from conftest.
 """
 
 import numpy as np
@@ -16,6 +16,7 @@ from cavachon.modules.preprocessors.modifiers import (
 )
 from test.modules.preprocessors.conftest import (
     FakeBinarize,
+    FakeComputeBernoulliOffset,
     FakeLogTransform,
     FakeNormalizeLibrarySize,
     FakeToDense,
@@ -41,7 +42,10 @@ def _inputs():
 @pytest.mark.parametrize(
     "cls, expected_types",
     [
-        (IndependentBernoulliModifier, [FakeToDense, FakeBinarize]),
+        (
+            IndependentBernoulliModifier,
+            [FakeToDense, FakeBinarize, FakeComputeBernoulliOffset],
+        ),
         (
             IndependentZeroInflatedNegativeBinomialModifier,
             [FakeToDense, FakeLogTransform, FakeNormalizeLibrarySize],
@@ -58,13 +62,21 @@ def test_modifier_list_and_keys(fake_modifier_layers, cls, expected_types):
     assert all(x.key == "rna_matrix" for x in m.modifiers)
 
 
-def test_bernoulli_order_todense_then_binarize(fake_modifier_layers):
+def test_bernoulli_order_todense_binarize_then_offset(fake_modifier_layers):
     out = IndependentBernoulliModifier("rna")(_inputs())
     np.testing.assert_allclose(out["rna_matrix"].numpy(), (X + 1) * 10)
     np.testing.assert_allclose(out["atac_matrix"].numpy(), OTHER)
+    # the offset is computed on the binarized data, which it leaves as is
+    np.testing.assert_allclose(
+        out["rna_matrix_offset"].numpy(), ((X + 1) * 10).sum(-1, keepdims=True)
+    )
     _assert_passes(
         fake_modifier_layers,
-        [("FakeToDense", "rna_matrix"), ("FakeBinarize", "rna_matrix")],
+        [
+            ("FakeToDense", "rna_matrix"),
+            ("FakeBinarize", "rna_matrix"),
+            ("FakeComputeBernoulliOffset", "rna_matrix"),
+        ],
     )
 
 

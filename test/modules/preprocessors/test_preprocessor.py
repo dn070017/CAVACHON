@@ -60,8 +60,9 @@ class TestMake:
         assert set(model.input) == {"rna_matrix", "atac_matrix"}
         assert tuple(model.input["rna_matrix"].shape) == (None, 4)
         assert tuple(model.input["atac_matrix"].shape) == (None, 3)
-        # libsize only for the modality whose modifier produces it (ZINB)
-        assert set(model.output) == {X, "rna_matrix_libsize"}
+        # libsize / offset only for the modalities whose modifier produces
+        # it (ZINB / Bernoulli)
+        assert set(model.output) == {X, "rna_matrix_libsize", "atac_matrix_offset"}
         assert tuple(model.output[X].shape) == (None, 4)  # 2 modalities * n_dims
 
     def test_dense_layers(self, two_modality):

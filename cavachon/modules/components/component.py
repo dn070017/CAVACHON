@@ -229,8 +229,8 @@ class Component(tf.keras.Model):
     def matrix_modalities(self) -> List[str]:
         """Modalities whose matrix is an input of the component: the
         encoder modalities, and the decoder-only modalities whose
-        decoder scales by the library size (computed from the matrix,
-        see ``setup_libsize_modifier``)."""
+        decoder takes a per-cell input (library size or depth offset,
+        computed from the matrix, see ``setup_libsize_modifier``)."""
         inputs = self.input
         names = inputs.keys() if isinstance(inputs, Mapping) else []
         return [
@@ -238,19 +238,31 @@ class Component(tf.keras.Model):
         ]
 
     @staticmethod
-    def decoder_requires_libsize(decoder: Optional[tf.keras.Model]) -> bool:
-        """Whether a decoder scales its outputs by the library size
-        (e.g. IndependentZeroInflatedNegativeBinomial)."""
+    def decoder_size_input(decoder: Optional[tf.keras.Model]) -> Optional[str]:
+        """Name of the per-cell input a decoder takes besides z_hat:
+        'libsize' when it scales by the library size (e.g.
+        IndependentZeroInflatedNegativeBinomial), 'offset' when it uses
+        the depth offset (IndependentBernoulli), None when it takes
+        none (see Parameterizer.size_input_name)."""
         x_parameterizer = getattr(decoder, "x_parameterizer", None)
-        return bool(getattr(x_parameterizer, "libsize_scaling", False))
+        name = getattr(x_parameterizer, "size_input_name", None)
+        if name is None and getattr(x_parameterizer, "libsize_scaling", False):
+            name = Constants.TENSOR_NAME_LIBSIZE
+        return name
 
     @staticmethod
-    def libsize_key(modality_name: str) -> str:
-        """Key of the library size in the preprocessor outputs, e.g.
-        ``RNA_matrix_libsize``."""
-        return (
-            f"{modality_name}_{Constants.TENSOR_NAME_X}_{Constants.TENSOR_NAME_LIBSIZE}"
-        )
+    def decoder_requires_libsize(decoder: Optional[tf.keras.Model]) -> bool:
+        """Whether a decoder takes a per-cell input computed from the
+        data: the library size (e.g.
+        IndependentZeroInflatedNegativeBinomial) or the depth offset
+        (IndependentBernoulli). See decoder_size_input."""
+        return Component.decoder_size_input(decoder) is not None
+
+    @staticmethod
+    def size_input_key(modality_name: str, size_input_name: str) -> str:
+        """Key of a per-cell decoder input in the preprocessor outputs,
+        e.g. ``RNA_matrix_libsize`` or ``ATAC_matrix_offset``."""
+        return f"{modality_name}_{Constants.TENSOR_NAME_X}_{size_input_name}"
 
     @classmethod
     def setup_libsize_modifier(
@@ -260,7 +272,8 @@ class Component(tf.keras.Model):
         **kwargs,
     ) -> tf.keras.Model:
         """Builder function for the modifier that computes the library
-        size of a decoder-only modality (decoded but not encoded). It is the modifier the preprocessor applies to the
+        size (or depth offset) of a decoder-only modality (decoded but
+        not encoded). It is the modifier the preprocessor applies to the
         modality when it is encoded, so the value is the same as in
         that case.
         Developers can overwrite this function to create custom
@@ -282,7 +295,8 @@ class Component(tf.keras.Model):
         -------
         tf.keras.Model
             modifier that maps ``{"{modality_name}_matrix": tensor}`` to
-            a mapping with ``{modality_name}_matrix_libsize``.
+            a mapping with ``{modality_name}_matrix_libsize`` (or
+            ``{modality_name}_matrix_offset``).
 
         """
         modifiers_class = ReflectionHandler.get_class_by_name(
@@ -295,19 +309,22 @@ class Component(tf.keras.Model):
         modifier: tf.keras.Model,
         modality_name: str,
         matrix: tf.Tensor,
+        size_input_name: str = Constants.TENSOR_NAME_LIBSIZE,
     ) -> tf.Tensor:
-        """Library size of a modality computed with its modifier (see
-        setup_libsize_modifier), with shape (batch_size, 1)."""
+        """Library size (or another per-cell decoder input, e.g. the
+        depth offset with size_input_name='offset') of a modality
+        computed with its modifier (see setup_libsize_modifier), with
+        shape (batch_size, 1)."""
         modality_key = f"{modality_name}_{Constants.TENSOR_NAME_X}"
-        libsize_key = Component.libsize_key(modality_name)
+        size_key = Component.size_input_key(modality_name, size_input_name)
         outputs = modifier({modality_key: matrix})
-        if libsize_key not in outputs:
+        if size_key not in outputs:
             raise ValueError(
-                f"The decoder of modality '{modality_name}' scales by the "
-                "library size, but its preprocessor modifier does not "
-                "compute it."
+                f"The decoder of modality '{modality_name}' takes the "
+                f"'{size_input_name}', but its preprocessor modifier does "
+                "not compute it."
             )
-        return outputs[libsize_key]
+        return outputs[size_key]
 
     @classmethod
     def setup_inputs(
@@ -847,15 +864,18 @@ class Component(tf.keras.Model):
             inputs, encoder_modality_names
         )
         preprocessor_outputs = dict(preprocessor(preprocessor_inputs))
-        # library size of the decoder-only modalities, computed from
-        # their matrices the way the preprocessor would
+        # library size (or depth offset) of the decoder-only modalities,
+        # computed from their matrices the way the preprocessor would
         for modality_name, modifier in (libsize_modifiers or {}).items():
-            preprocessor_outputs[Component.libsize_key(modality_name)] = (
-                Component.libsize_from_modifier(
-                    modifier,
-                    modality_name,
-                    inputs[f"{modality_name}_{Constants.TENSOR_NAME_X}"],
-                )
+            size_input_name = Component.decoder_size_input(decoders.get(modality_name))
+            assert size_input_name is not None
+            preprocessor_outputs[
+                Component.size_input_key(modality_name, size_input_name)
+            ] = Component.libsize_from_modifier(
+                modifier,
+                modality_name,
+                inputs[f"{modality_name}_{Constants.TENSOR_NAME_X}"],
+                size_input_name,
             )
         z_parameters = encoder(preprocessor_outputs.get(preprocessor.matrix_key))
         z = z_sampler(z_parameters)
@@ -1263,8 +1283,10 @@ class Component(tf.keras.Model):
             to False.
 
         libsize: Mapping[str, tf.Tensor], optional
-            library size of each modality, with shape (batch_size, 1),
-            for decoders that scale by it. Use ``compute_libsize`` to
+            per-cell decoder input of each modality, with shape
+            (batch_size, 1): the library size for decoders that scale
+            by it, the depth offset for IndependentBernoulli decoders
+            (see ``decoder_size_input``). Use ``compute_libsize`` to
             compute it the way training does (e.g. from training data,
             when decoding new z_hat). Defaults to None: computed from
             the modality matrices in ``batch``.
@@ -1310,9 +1332,14 @@ class Component(tf.keras.Model):
             decoder = self.decoders.get(modality_name)
             if decoder is None:
                 raise ValueError(f"No decoder found for modality '{modality_name}'.")
+            size_input_name = self.decoder_size_input(decoder)
             preprocessor_outputs = (
-                {self.libsize_key(modality_name): libsize[modality_name]}
-                if self.requires_libsize(modality_name)
+                {
+                    self.size_input_key(modality_name, size_input_name): libsize[
+                        modality_name
+                    ]
+                }
+                if size_input_name is not None
                 else {}
             )
             decoder_inputs = Component.prepare_decoder_inputs(
@@ -1326,8 +1353,10 @@ class Component(tf.keras.Model):
         return outputs
 
     def requires_libsize(self, modality_name: str) -> bool:
-        """Whether the decoder of a modality scales its outputs by the
-        library size (e.g. IndependentZeroInflatedNegativeBinomial)."""
+        """Whether the decoder of a modality takes a per-cell input
+        computed from the data: the library size (e.g.
+        IndependentZeroInflatedNegativeBinomial) or the depth offset
+        (IndependentBernoulli)."""
         return self.decoder_requires_libsize(self.decoders.get(modality_name))
 
     def compute_libsize(
@@ -1337,7 +1366,9 @@ class Component(tf.keras.Model):
         computed by the preprocessor exactly as in training. Note that
         it is taken after the preprocessor's transforms (e.g. the row
         sum of log1p counts for modalities that are log-transformed),
-        not the raw count total.
+        not the raw count total. For IndependentBernoulli decoders it
+        is the depth offset instead (see decoder_size_input and
+        layers.modifiers.ComputeBernoulliOffset).
 
         The library size of a decoder-only modality is computed from
         its own matrix with the modifier the preprocessor would apply
@@ -1389,7 +1420,13 @@ class Component(tf.keras.Model):
                 preprocessor_inputs, training=training
             )
             for modality_name in encoded:
-                key = self.libsize_key(modality_name)
+                key = self.size_input_key(
+                    modality_name,
+                    cast(
+                        str,
+                        self.decoder_size_input(self.decoders.get(modality_name)),
+                    ),
+                )
                 if key in preprocessor_outputs:
                     libsize[modality_name] = preprocessor_outputs[key]
         for modality_name in decoder_only:
@@ -1401,6 +1438,7 @@ class Component(tf.keras.Model):
                 modifier,
                 modality_name,
                 batch[f"{modality_name}_{Constants.TENSOR_NAME_X}"],
+                cast(str, self.decoder_size_input(self.decoders.get(modality_name))),
             )
         return libsize
 
@@ -1894,8 +1932,9 @@ class Component(tf.keras.Model):
     ) -> Mapping[str, tf.Tensor]:
         """Prepare inputs for decoder of `modality_name`. The function
         concatenates z_hat and `modality_name`_batch_effect into
-        'matrix', and combined with 'libsize' (if applicable) into a
-        dictionary as the inputs for decoder.
+        'matrix', and combined with 'libsize' or 'offset' (if the
+        preprocessor outputs have it) into a dictionary as the inputs
+        for decoder.
 
         Parameters
         ----------
@@ -1914,9 +1953,9 @@ class Component(tf.keras.Model):
         Returns
         -------
         Mapping[str, tf.Tensor]
-            keys are 'matrix' and 'libsize', values are the
+            keys are 'matrix' and 'libsize' / 'offset', values are the
             concatenation of z_hat and `modality_name`_batch_effect,
-            and library size tensor.
+            and the library size / depth offset tensor.
 
         """
 
@@ -1928,10 +1967,14 @@ class Component(tf.keras.Model):
                 [z_hat, batch.get(modality_batch_key)]
             ),
         )
-        libsize_key = Component.libsize_key(modality_name)
-        if libsize_key in preprocessor_outputs:
-            decoder_inputs.setdefault(
-                Constants.TENSOR_NAME_LIBSIZE, preprocessor_outputs.get(libsize_key)
-            )
+        for size_input_name in (
+            Constants.TENSOR_NAME_LIBSIZE,
+            Constants.TENSOR_NAME_OFFSET,
+        ):
+            size_key = Component.size_input_key(modality_name, size_input_name)
+            if size_key in preprocessor_outputs:
+                decoder_inputs.setdefault(
+                    size_input_name, preprocessor_outputs.get(size_key)
+                )
 
         return decoder_inputs

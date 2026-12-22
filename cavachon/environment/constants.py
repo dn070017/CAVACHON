@@ -4,6 +4,8 @@ class Constants:
     # deprecated misspelling, kept as an alias for existing code
     TENSOR_NAME_ORIGIONAL_X = TENSOR_NAME_ORIGINAL_X
     TENSOR_NAME_LIBSIZE = "libsize"
+    # log sequencing-depth offset of binarized modalities (Bernoulli)
+    TENSOR_NAME_OFFSET = "offset"
     TENSOR_NAME_BATCH = "batch_effect"
 
     TENSORFLOW_NAME_REGEX = r"^[A-Za-z0-9.][A-Za-z0-9_.\\/>-]*$"

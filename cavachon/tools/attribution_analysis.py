@@ -290,12 +290,20 @@ class AttributionAnalysis:
             z_hat_conditional.setdefault(component_name, z_hat)
 
             if component_name == component:
-                if component_network.requires_libsize(modality):
-                    libsize_key = Component.libsize_key(modality)
-                    if libsize_key not in preprocessor_outputs:
+                size_input_name = (
+                    Component.decoder_size_input(
+                        component_network.decoders.get(modality)
+                    )
+                    if component_network.requires_libsize(modality)
+                    else None
+                )
+                if size_input_name is not None:
+                    size_key = Component.size_input_key(modality, size_input_name)
+                    if size_key not in preprocessor_outputs:
                         # decoder-only modality: the preprocessor does not
-                        # read it, so its library size is computed apart
-                        preprocessor_outputs[libsize_key] = (
+                        # read it, so its library size (or depth offset)
+                        # is computed apart
+                        preprocessor_outputs[size_key] = (
                             component_network.compute_libsize(batch)[modality]
                         )
                 decoder_inputs = Component.prepare_decoder_inputs(
