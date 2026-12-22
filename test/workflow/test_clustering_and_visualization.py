@@ -197,9 +197,7 @@ def attribution_cfg(with_respect_to):
 def test_conditional_attribution_one_plot_per_wrt(deps, makedirs):
     config = make_config()
     config.dataset.batch_size = 8
-    config.analysis.conditional_attribution_scores = [
-        attribution_cfg(["parent", "child"])
-    ]
+    config.analysis.attribution_analysis = [attribution_cfg(["parent", "child"])]
     wf = make_workflow(config)
 
     wf.visualize_conditional_attribution_scores()
@@ -268,7 +266,7 @@ def test_conditional_attribution_one_plot_per_wrt(deps, makedirs):
 
 def test_conditional_attribution_empty_wrt_or_config(deps, makedirs):
     config = make_config()
-    config.analysis.conditional_attribution_scores = [attribution_cfg([])]
+    config.analysis.attribution_analysis = [attribution_cfg([])]
     wf = make_workflow(config)
     wf.visualize_conditional_attribution_scores()
 

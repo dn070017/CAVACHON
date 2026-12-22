@@ -854,7 +854,7 @@ class Workflow:
         batch_size = self.config.dataset.batch_size
 
         targets = list()
-        for attribution_config in self.config.analysis.conditional_attribution_scores:
+        for attribution_config in self.config.analysis.attribution_analysis:
             modality_name = attribution_config.modality
             component = attribution_config.component
             with_respect_to = attribution_config.with_respect_to

@@ -33,7 +33,7 @@ The config sould be prepared in a hierarchical structure using [YAML](https://en
   * `analysis`: [Analysis](#analysis)
     * `clustering`: list of [Clustering](#clustering)
     * `visualize_embedding`: list of [Visualize Embedding](#visualize-embedding)
-    * `conditional_attribution_scores`: list of [Conditional Attribution Scores](#conditional-attribution-scores)
+    * `attribution_analysis`: list of [Attribution Analysis](#attribution-analysis)
     * `differential_analysis`: list of [Differential Analysis](#differential-analysis)
     * `differential_attribution_analysis`: list of [Differential Attribution Analysis](#differential-attribution-analysis)
     * `hierarchical_differential_analysis`: list of [Hierarchical Differential Analysis](#hierarchical-differential-analysis)
@@ -88,11 +88,11 @@ The configs for analysis and visualization are specified under the field `analys
   * required: `False`.
   * type: `List[AnalysisDifferentialAnalysisConfig]`
   * description: the config for differential analysis. See [Differential Analysis](#differential-analysis) for more details.
-* `conditional_attribution_scores`:
+* `attribution_analysis`:
   * required: `False`.
   * defaults: `[]`
   * type: `List[AnalysisAttributionScoreConfig]`
-  * description: the config for the attribution scores. See [Conditional Attribution Scores](#conditional-attribution-scores) for more details.
+  * description: the config for the attribution scores. See [Attribution Analysis](#attribution-analysis) for more details.
 * `hierarchical_differential_analysis`:
   * required: `False`.
   * defaults: `[]`
@@ -384,8 +384,8 @@ The config for differential attribution analysis, which computes Integrated-Grad
 
 [back to top](#config-hierarchy)
 &nbsp;
-## Conditional Attribution Scores
-The config for conditional attribution scores. For each `with_respect_to` component, the integrated gradients of the decoded modality are computed once (averaged as absolute values over the features, per batch, so the cells x latent dims x features attributions are never kept) and two figures are written to `<outdir>/attribution`: a bar plot of the mean attribution per cluster (averaged over the latent dimensions too), and a heatmap of the attribution per latent dimension (x-axis: clusters, y-axis: latent dimensions).
+## Attribution Analysis
+The config for attribution analysis. For each `with_respect_to` component, the integrated gradients of the decoded modality are computed once (averaged as absolute values over the features, per batch, so the cells x latent dims x features attributions are never kept) and two figures are written to `<outdir>/attribution`: a bar plot of the mean attribution per cluster (averaged over the latent dimensions too), and a heatmap of the attribution per latent dimension (x-axis: clusters, y-axis: latent dimensions).
 * `modality`:
   * required: `True`
   * type: `str`
@@ -655,7 +655,7 @@ The configs for the components in the model. See also [Modalities (in Component)
   * required: `False`.
   * defaults: all the `modalities` of the component.
   * type: `List[str]`
-  * description: the modalities the decoders reconstruct, a subset of the component's `modalities`. Only these get a decoder, a data loss and `x_parameters` (`save_x` is ignored for the others), and only they can be used in `differential_analysis`, `hierarchical_differential_analysis`, `conditional_attribution_scores` and `differential_attribution_analysis` of this component. A decoded modality that is not encoded still needs its matrix when its decoder takes the sequencing depth (both supported distributions do: the library size for `IndependentZeroInflatedNegativeBinomial`, the depth offset for `IndependentBernoulli`): it is computed from the matrix with the same preprocessing modifier as when the modality is encoded, so the scaling is the same. The matrix is not given to the encoder.
+  * description: the modalities the decoders reconstruct, a subset of the component's `modalities`. Only these get a decoder, a data loss and `x_parameters` (`save_x` is ignored for the others), and only they can be used in `differential_analysis`, `hierarchical_differential_analysis`, `attribution_analysis` and `differential_attribution_analysis` of this component. A decoded modality that is not encoded still needs its matrix when its decoder takes the sequencing depth (both supported distributions do: the library size for `IndependentZeroInflatedNegativeBinomial`, the depth offset for `IndependentBernoulli`): it is computed from the matrix with the same preprocessing modifier as when the modality is encoded, so the scaling is the same. The matrix is not given to the encoder.
 
 Example: RNA_All reads RNA only but reconstructs both modalities.
 ```yaml

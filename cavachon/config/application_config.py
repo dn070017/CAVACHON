@@ -228,14 +228,14 @@ class ApplicationConfig(BaseConfigModel):
 
         # 8. Validate analysis entries
         # 7a. clustering, differential_analysis,
-        # hierarchical_differential_analysis, conditional_attribution_scores
+        # hierarchical_differential_analysis, attribution_analysis
         for clustering in self.analysis.clustering:
             self._check_component_modality(clustering, comp_map)
         # these decode the modality, so the component must decode it
         for entry in chain(
             self.analysis.differential_analysis,
             self.analysis.hierarchical_differential_analysis,
-            self.analysis.conditional_attribution_scores,
+            self.analysis.attribution_analysis,
         ):
             self._check_component_modality(entry, comp_map, decoded=True)
 
@@ -247,8 +247,8 @@ class ApplicationConfig(BaseConfigModel):
                     f"'{viz.modality}' is not in the config of any component."
                 )
 
-        # 7c. conditional_attribution_scores with_respect_to check
-        for attr in self.analysis.conditional_attribution_scores:
+        # 7c. attribution_analysis with_respect_to check
+        for attr in self.analysis.attribution_analysis:
             if attr.component not in comp_map:
                 raise KeyError(
                     f"'{attr.component}' (modality) is not in the config of components."

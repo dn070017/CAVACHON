@@ -353,7 +353,7 @@ def test_analysis_valid_entries_pass(base_config, load_config):
         ],
         "differential_analysis": [{"modality": "RNA", "component": "RNA"}],
         "visualize_embedding": [{"modality": "RNA", "embedding_method": "pca"}],
-        "conditional_attribution_scores": [
+        "attribution_analysis": [
             {"modality": "RNA", "component": "RNA", "with_respect_to": ["ATAC"]}
         ],
         "differential_attribution_analysis": [
@@ -366,7 +366,7 @@ def test_analysis_valid_entries_pass(base_config, load_config):
 
 
 @pytest.mark.parametrize(
-    "section", ["clustering", "differential_analysis", "conditional_attribution_scores"]
+    "section", ["clustering", "differential_analysis", "attribution_analysis"]
 )
 def test_analysis_modality_not_in_component(base_config, load_config, section):
     base_config["analysis"] = {section: [{"modality": "ATAC", "component": "RNA"}]}
@@ -382,7 +382,7 @@ def test_analysis_modality_not_in_component(base_config, load_config, section):
         "clustering",
         "differential_analysis",
         "hierarchical_differential_analysis",
-        "conditional_attribution_scores",
+        "attribution_analysis",
         "differential_attribution_analysis",
     ],
 )
@@ -422,7 +422,7 @@ def test_visualize_unknown_modality_raises(base_config, load_config):
 
 def test_attribution_unknown_with_respect_to(base_config, load_config):
     base_config["analysis"] = {
-        "conditional_attribution_scores": [
+        "attribution_analysis": [
             {"modality": "RNA", "component": "RNA", "with_respect_to": ["Ghost"]}
         ]
     }
@@ -567,7 +567,7 @@ def _rna_encoder_only(base_config):
     [
         "differential_analysis",
         "hierarchical_differential_analysis",
-        "conditional_attribution_scores",
+        "attribution_analysis",
     ],
 )
 def test_analysis_that_decodes_needs_a_decoder_modality(
@@ -575,7 +575,7 @@ def test_analysis_that_decodes_needs_a_decoder_modality(
 ):
     _rna_encoder_only(base_config)
     entry = {"modality": "RNA", "component": "RNA"}
-    if section == "conditional_attribution_scores":
+    if section == "attribution_analysis":
         entry["with_respect_to"] = ["ATAC"]
     base_config["analysis"] = {section: [entry]}
     with pytest.raises(KeyError, match="not in the decoder_modalities"):

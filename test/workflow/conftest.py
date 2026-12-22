@@ -97,7 +97,7 @@ def make_config(**sections):
         clustering=[],
         differential_analysis=[],
         visualize_embedding=[],
-        conditional_attribution_scores=[],
+        attribution_analysis=[],
         differential_attribution_analysis=[],
         hierarchical_differential_analysis=[],
         enrichment_analysis=[],

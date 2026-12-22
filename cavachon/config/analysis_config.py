@@ -227,7 +227,7 @@ class AnalysisConfig(BaseConfigModel):
     clustering: List[AnalysisClusteringConfig] = []
     differential_analysis: List[AnalysisDifferentialAnalysisConfig] = []
     visualize_embedding: List[AnalysisVisualizeEmbeddingConfig] = []
-    conditional_attribution_scores: List[AnalysisAttributionScoreConfig] = []
+    attribution_analysis: List[AnalysisAttributionScoreConfig] = []
     differential_attribution_analysis: List[AnalysisDifferentialAttributionConfig] = []
     hierarchical_differential_analysis: List[
         AnalysisHierarchicalDifferentialAnalysisConfig
@@ -238,7 +238,7 @@ class AnalysisConfig(BaseConfigModel):
         "clustering",
         "differential_analysis",
         "visualize_embedding",
-        "conditional_attribution_scores",
+        "attribution_analysis",
         "differential_attribution_analysis",
         "hierarchical_differential_analysis",
         "enrichment_analysis",
