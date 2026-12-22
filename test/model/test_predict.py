@@ -187,6 +187,21 @@ class TestPredictMuData:
         assert "x_parameters_b" in mdata.mod["atac"].obsm
         assert "x_parameters_b" not in mdata.mod["rna"].obsm
 
+    def test_no_x_parameters_for_modalities_not_decoded(self, make_model, fakes):
+        # save_x defaults to True for every modality, but only decoded
+        # modalities have x_parameters; z is still stored for both
+        b = FakeConfig("b", ["rna", "atac"], n_vars={"rna": 2, "atac": 3})
+        b.decoder_modalities = ["atac"]
+        model = make_model(b)
+        mdata = _mdata()
+        fakes.dataloader.return_value = _batches(mdata)
+        outputs = model.predict(mdata)
+        x_keys = {k for k in outputs if k.endswith("x_parameters")}
+        assert x_keys == {"b_atac_x_parameters"}
+        assert "x_parameters_b" not in mdata.mod["rna"].obsm
+        assert "x_parameters_b" in mdata.mod["atac"].obsm
+        assert "z_b" in mdata.mod["rna"].obsm and "z_b" in mdata.mod["atac"].obsm
+
     def test_unused_modality_in_mudata_is_ignored(self, make_model, fakes):
         # regression: fixed bug, see test_report/UNIT_TEST_REPORT.md
         # Model only uses rna, the MuData (and so DataLoader batches) also

@@ -235,7 +235,13 @@ class SequentialTrainingScheduler:
         for component_config in self.component_configs:
             component_name = component_config.name
             modality_weight: Dict[str, float] = dict()
-            n_vars = component_config.n_vars
+            # only the decoded modalities have a data loss to weight
+            decoder_modalities = getattr(component_config, "decoder_modalities", None)
+            n_vars = {
+                m: n
+                for m, n in component_config.n_vars.items()
+                if not decoder_modalities or m in decoder_modalities
+            }
             if not constant:
                 total_vars = 0
                 total_scaled_weight = 0

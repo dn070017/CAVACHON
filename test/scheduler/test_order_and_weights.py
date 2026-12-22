@@ -95,6 +95,12 @@ class TestModalityWeight:
         assert w["atac"] == pytest.approx(0.25)
         assert sum(w.values()) == pytest.approx(1.0)
 
+    def test_only_decoder_modalities_are_weighted(self, fakes):
+        config = make_config("A", n_vars={"rna": 100, "atac": 300})
+        config.decoder_modalities = ["atac"]
+        scheduler, _ = make_scheduler([config])
+        assert scheduler.modality_weight["A"] == {"atac": pytest.approx(1.0)}
+
     def test_single_modality_weight_is_one(self, fakes):
         scheduler, _ = make_scheduler([make_config("A", n_vars={"rna": 7})])
         assert scheduler.modality_weight["A"] == {"rna": pytest.approx(1.0)}

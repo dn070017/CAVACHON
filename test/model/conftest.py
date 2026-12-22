@@ -75,6 +75,9 @@ class FakeConfig:
         modality_names = list(modality_names)
         self.name = name
         self.modality_names = modality_names
+        # as ComponentConfig: both default to all the modalities
+        self.encoder_modalities = list(modality_names)
+        self.decoder_modalities = list(modality_names)
         self.n_vars = dict(n_vars) if n_vars else {m: 2 for m in modality_names}
         self.n_vars_batch_effect = (
             dict(n_vars_batch_effect)
@@ -137,6 +140,10 @@ class FakeComponent(tf.keras.Model):
     ):
         super().__init__(name=name)
         self.modality_names = list(modality_names)
+        # as Component: every modality is encoded and decoded
+        self.encoder_modalities = list(modality_names)
+        self.decoder_modalities = list(modality_names)
+        self.matrix_modalities = list(modality_names)
         self.n_vars_map = dict(n_vars)
         self.latent_dim = latent_dim
         self.z_hat_offset = float(z_hat_offset)

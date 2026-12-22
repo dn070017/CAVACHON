@@ -349,10 +349,12 @@ def test_prepare_preprocessor_inputs_drops_conditionals_and_batch_effects():
     assert set(batch) == original_keys  # input not mutated
 
 
-def test_prepare_preprocessor_inputs_keeps_other_modalities_batch_effect():
+def test_prepare_preprocessor_inputs_keeps_only_the_given_matrices():
+    # Keras matches dict inputs by position, so other modalities'
+    # entries must not reach the preprocessor
     batch = make_batch()
     out = Component.prepare_preprocessor_inputs(batch, ["rna"])
-    assert "atac_batch_effect" in out and "rna_batch_effect" not in out
+    assert set(out) == {"rna_matrix"}
 
 
 def test_prepare_hierarchical_encoder_inputs():

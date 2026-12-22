@@ -153,3 +153,75 @@ def test_model_validate_does_not_mutate_input_dict():
     second = ComponentConfig.model_validate(data)
     assert first == second
     assert second.modality_names == ["RNA"]
+
+
+# ---------------------------------------------------------------- encoder/decoder modalities
+def test_encoder_decoder_modalities_default_to_all():
+    c = ComponentConfig(name="c", modalities=[{"name": "RNA"}, {"name": "ATAC"}])
+    assert c.encoder_modalities == ["RNA", "ATAC"]
+    assert c.decoder_modalities == ["RNA", "ATAC"]
+
+
+def test_encoder_decoder_modalities_none_means_all():
+    c = ComponentConfig(
+        name="c",
+        modalities=[{"name": "RNA"}, {"name": "ATAC"}],
+        encoder_modalities=None,
+        decoder_modalities=None,
+    )
+    assert c.encoder_modalities == ["RNA", "ATAC"]
+    assert c.decoder_modalities == ["RNA", "ATAC"]
+
+
+def test_encoder_decoder_modalities_subset_in_modality_order():
+    c = ComponentConfig(
+        name="c",
+        modalities=[{"name": "RNA"}, {"name": "ATAC"}],
+        encoder_modalities=["RNA"],
+        decoder_modalities=["ATAC", "RNA"],
+    )
+    assert c.encoder_modalities == ["RNA"]
+    assert c.decoder_modalities == ["RNA", "ATAC"]
+
+
+def test_modalities_derived_from_encoder_and_decoder_modalities():
+    c = ComponentConfig(
+        name="c", encoder_modalities=["RNA"], decoder_modalities=["ATAC", "RNA"]
+    )
+    assert c.modality_names == ["RNA", "ATAC"]
+    assert c.save_x == {"RNA": True, "ATAC": True}
+    assert c.n_decoder_layers == {"RNA": 3, "ATAC": 3}
+    assert c.encoder_modalities == ["RNA"]
+    assert c.decoder_modalities == ["RNA", "ATAC"]
+
+
+def test_encoder_decoder_modalities_sanitized():
+    c = ComponentConfig(
+        name="c", modalities=[{"name": "RNA seq"}], encoder_modalities=["RNA seq"]
+    )
+    assert c.encoder_modalities == ["RNA_seq"]
+
+
+@pytest.mark.parametrize("field", ["encoder_modalities", "decoder_modalities"])
+def test_encoder_decoder_modalities_must_be_in_modalities(field):
+    with pytest.raises(ValidationError, match="not in its modalities"):
+        ComponentConfig(name="c", modalities=[{"name": "RNA"}], **{field: ["ATAC"]})
+
+
+@pytest.mark.parametrize("field", ["encoder_modalities", "decoder_modalities"])
+def test_encoder_decoder_modalities_no_duplicates(field):
+    with pytest.raises(ValidationError, match="duplicate"):
+        ComponentConfig(
+            name="c", modalities=[{"name": "RNA"}], **{field: ["RNA", "RNA"]}
+        )
+
+
+def test_encoder_decoder_modalities_survive_model_dump_round_trip():
+    c = ComponentConfig(
+        name="c",
+        modalities=[{"name": "RNA"}, {"name": "ATAC"}],
+        encoder_modalities=["RNA"],
+    )
+    again = ComponentConfig.model_validate(c.model_dump())
+    assert again.encoder_modalities == ["RNA"]
+    assert again.decoder_modalities == ["RNA", "ATAC"]

@@ -643,9 +643,30 @@ The configs for the components in the model. See also [Modalities (in Component)
   * type: `List[str]`
   * description: the provided string in the list needs to be the name that matched to one of the specified [Components](#components). The current component will be conditionally independent with the specified components on the latent representation of the later one (**include its ancestors**). Note that the conditional independent relationships between components needs to be a **directed acyclic graph**.
 * `modalities`:
-  * required: `True`.
+  * required: `True`, unless `encoder_modalities` or `decoder_modalities` is given (then it defaults to their union, with default options).
   * type: `List[Config]`
   * description: see [Modalities (in Component)](#modalities-in-component)
+* `encoder_modalities`:
+  * required: `False`.
+  * defaults: all the `modalities` of the component.
+  * type: `List[str]`
+  * description: the modalities the encoder reads, a subset of the component's `modalities`. Only these go through the preprocessor and the encoder; `encode` needs only their matrices.
+* `decoder_modalities`:
+  * required: `False`.
+  * defaults: all the `modalities` of the component.
+  * type: `List[str]`
+  * description: the modalities the decoders reconstruct, a subset of the component's `modalities`. Only these get a decoder, a data loss and `x_parameters` (`save_x` is ignored for the others), and only they can be used in `differential_analysis`, `hierarchical_differential_analysis`, `conditional_attribution_scores` and `differential_attribution_analysis` of this component. A decoded modality that is not encoded still needs its matrix when its decoder scales by the library size (e.g. `IndependentZeroInflatedNegativeBinomial`): the library size is computed from the matrix with the same preprocessing modifier as when the modality is encoded, so the scaling is the same. The matrix is not given to the encoder.
+
+Example: RNA_All reads RNA only but reconstructs both modalities.
+```yaml
+components:
+  - name: RNA_All
+    modalities:
+      - name: RNA
+      - name: ATAC
+    encoder_modalities: [RNA]
+    decoder_modalities: [RNA, ATAC]
+```
 
 [back to top](#config-hierarchy)
 ## Modalities (in Component)

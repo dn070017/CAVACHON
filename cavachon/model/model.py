@@ -111,6 +111,7 @@ class Model(tf.keras.Model):
         modality_names: List[str],
         n_vars: Mapping[str, int],
         n_vars_batch_effect: Mapping[str, int],
+        batch_effect_modality_names: Optional[List[str]] = None,
         **kwargs,
     ) -> Mapping[Any, tf.keras.Input]:
         """Builder function for setting up inputs. Developers can
@@ -133,6 +134,12 @@ class Model(tf.keras.Model):
             keys are the modality names, and the values are the
             corresponding number of variables.
 
+        batch_effect_modality_names: List[str], optional
+            modalities whose batch effect is an input (the ones some
+            component decodes). Keras rejects inputs that are not
+            connected to the outputs. Defaults to None:
+            ``modality_names``.
+
         kwargs: Mapping[str, Any]
             additional parameters used for custom setup_inputs()
 
@@ -145,16 +152,24 @@ class Model(tf.keras.Model):
 
         """
         inputs: Dict[str, Any] = dict()
-        for modality_name in modality_names:
-            modality_matrix_key = f"{modality_name}_{Constants.TENSOR_NAME_X}"
+        if batch_effect_modality_names is None:
+            batch_effect_modality_names = modality_names
+        ordered_modality_names = list(modality_names) + [
+            m for m in batch_effect_modality_names if m not in modality_names
+        ]
+        for modality_name in ordered_modality_names:
+            if modality_name in modality_names:
+                modality_matrix_key = f"{modality_name}_{Constants.TENSOR_NAME_X}"
+                inputs.setdefault(
+                    modality_matrix_key,
+                    tf.keras.Input(
+                        shape=(n_vars.get(modality_name),),
+                        name=f"{modality_name}_{Constants.TENSOR_NAME_X}",
+                    ),
+                )
+            if modality_name not in batch_effect_modality_names:
+                continue
             modality_batch_key = f"{modality_name}_{Constants.TENSOR_NAME_BATCH}"
-            inputs.setdefault(
-                modality_matrix_key,
-                tf.keras.Input(
-                    shape=(n_vars.get(modality_name),),
-                    name=f"{modality_name}_{Constants.TENSOR_NAME_X}",
-                ),
-            )
             inputs.setdefault(
                 modality_batch_key,
                 tf.keras.Input(
@@ -325,11 +340,22 @@ class Model(tf.keras.Model):
         components, component_configs, modality_names, n_vars, n_vars_batch_effect = (
             cls.setup_components(component_configs=component_configs, **kwargs)
         )
+        # only the inputs some component uses (Keras rejects unconnected
+        # inputs): matrices of the encoder modalities (and decoder-only
+        # ones that need a library size), batch effects of the decoder
+        # modalities
+        matrix_modality_names = sorted(
+            {m for c in components.values() for m in c.matrix_modalities}
+        )
+        batch_effect_modality_names = sorted(
+            {m for c in components.values() for m in c.decoder_modalities}
+        )
 
         inputs = cls.setup_inputs(
-            modality_names=modality_names,
+            modality_names=matrix_modality_names,
             n_vars=n_vars,
             n_vars_batch_effect=n_vars_batch_effect,
+            batch_effect_modality_names=batch_effect_modality_names,
             **kwargs,
         )
 
@@ -402,9 +428,11 @@ class Model(tf.keras.Model):
                 for modality_name in modality_names:
                     use_which_component.setdefault(modality_name, [])
                     use_which_component[modality_name].append(component_name)
+                    # only decoded modalities have x_parameters
                     save_x.setdefault(
                         f"{component_name}_{modality_name}",
-                        component_config.save_x.get(modality_name),
+                        bool(component_config.save_x.get(modality_name))
+                        and modality_name in component_config.decoder_modalities,
                     )
                     save_z.setdefault(
                         f"{component_name}_{modality_name}",
@@ -414,9 +442,9 @@ class Model(tf.keras.Model):
                         f"{component_name}_{modality_name}",
                         component_config.save_z.get(modality_name),
                     )
-                    # x_parameters are only collected for the modalities
-                    # that save them
-                    if component_config.save_x.get(modality_name):
+                    # x_parameters are only collected for the decoded
+                    # modalities that save them
+                    if save_x[f"{component_name}_{modality_name}"]:
                         outputs.setdefault(
                             f"{component_name}_{modality_name}_x_parameters", list()
                         )
@@ -572,7 +600,7 @@ class Model(tf.keras.Model):
                 if component_name not in self._data_loss_weights:
                     self._data_loss_weights[component_name] = {}
                 distribution_names = component_config.distribution_names
-                for modality_name in component_config.modality_names:
+                for modality_name in component_config.decoder_modalities:
                     nldl_name = (
                         f"{component_name}_{modality_name}_"
                         f"{Constants.MODEL_LOSS_DATA_POSTFIX}"
@@ -778,7 +806,7 @@ class Model(tf.keras.Model):
         for component_config in self._component_configs:
             component_name = component_config.name
 
-            modality_names = component_config.modality_names
+            modality_names = component_config.decoder_modalities
 
             # Get the prior parameters and z data (same for all phases)
             prior_params = results.get(
@@ -1058,12 +1086,14 @@ class Model(tf.keras.Model):
         component_inputs: Dict[str, Any] = dict()
         target = components.get(target_component)
         assert target is not None
-        for modality_name in target.modality_names:
+        # the component's own inputs only (see Component.setup_inputs)
+        for modality_name in target.matrix_modalities:
             modality_matrix_key = f"{modality_name}_{Constants.TENSOR_NAME_X}"
-            modality_batch_key = f"{modality_name}_{Constants.TENSOR_NAME_BATCH}"
             component_inputs.setdefault(
                 modality_matrix_key, batch.get(modality_matrix_key)
             )
+        for modality_name in target.decoder_modalities:
+            modality_batch_key = f"{modality_name}_{Constants.TENSOR_NAME_BATCH}"
             component_inputs.setdefault(
                 modality_batch_key, batch.get(modality_batch_key)
             )

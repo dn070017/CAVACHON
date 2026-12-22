@@ -173,6 +173,10 @@ class FakeComponentNetwork:
         self.decoders = {"rna": FakeDecoder(decoder_fn)} if decoder_fn else {}
         self.parents = list(parents)
         self.hier_calls = []
+        self.encoder_modalities = ["rna"]
+
+    def requires_libsize(self, modality_name):
+        return False
 
     def hierarchical_encode(self, inputs, z, training=False):
         self.hier_calls.append(z)

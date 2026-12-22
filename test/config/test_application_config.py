@@ -551,3 +551,56 @@ def test_empty_or_non_mapping_yaml_rejected(load_config, content):
     # regression: an empty YAML file raised AttributeError ('NoneType' has no 'get')
     with pytest.raises(ValueError, match="empty or not a mapping"):
         load_config(content)
+
+
+# ---------------------------------------------------------------- decoder_modalities and analyses
+def _rna_encoder_only(base_config):
+    # component RNA reads RNA and ATAC but decodes only ATAC
+    for comp in base_config["model"]["components"]:
+        if comp["name"] == "RNA":
+            comp["modalities"] = [{"name": "RNA"}, {"name": "ATAC"}]
+            comp["decoder_modalities"] = ["ATAC"]
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        "differential_analysis",
+        "hierarchical_differential_analysis",
+        "conditional_attribution_scores",
+    ],
+)
+def test_analysis_that_decodes_needs_a_decoder_modality(
+    base_config, load_config, section
+):
+    _rna_encoder_only(base_config)
+    entry = {"modality": "RNA", "component": "RNA"}
+    if section == "conditional_attribution_scores":
+        entry["with_respect_to"] = ["ATAC"]
+    base_config["analysis"] = {section: [entry]}
+    with pytest.raises(KeyError, match="not in the decoder_modalities"):
+        load_config(base_config)
+
+
+def test_differential_attribution_needs_a_decoder_modality(base_config, load_config):
+    _rna_encoder_only(base_config)
+    base_config["analysis"] = {
+        "differential_analysis": [{"modality": "ATAC", "component": "RNA"}],
+        "differential_attribution_analysis": [
+            {"modality": "RNA", "component": "RNA", "with_respect_to": ["ATAC"]}
+        ],
+    }
+    with pytest.raises(KeyError, match="not in the decoder_modalities"):
+        load_config(base_config)
+
+
+def test_clustering_on_an_encoder_only_modality_is_allowed(base_config, load_config):
+    _rna_encoder_only(base_config)
+    base_config["analysis"] = {
+        "clustering": [{"modality": "RNA", "component": "RNA"}],
+        "differential_analysis": [{"modality": "ATAC", "component": "RNA"}],
+    }
+    cfg = load_config(base_config)
+    comp = next(c for c in cfg.components if c.name == "RNA")
+    assert comp.encoder_modalities == ["RNA", "ATAC"]
+    assert comp.decoder_modalities == ["ATAC"]

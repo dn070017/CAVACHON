@@ -15,12 +15,22 @@ class ComponentConfig(BaseConfigModel):
     ``distribution_names``, ``n_decoder_layers``, ``save_x``, and
     ``save_z`` during validation.
 
+    ``encoder_modalities`` and ``decoder_modalities`` choose which of
+    the modalities the encoder reads and which the decoders
+    reconstruct. Both default to all the modalities. Without
+    ``modalities``, the modalities are the union of the two lists (in
+    the order encoder then decoder), with default options.
+
     """
 
     name: TensorflowCompatibleStr
     conditioned_on_z: List[TensorflowCompatibleStr] = []
     conditioned_on_z_hat: List[TensorflowCompatibleStr] = []
     modality_names: List[str] = []
+    # subsets of modality_names; empty means all (see
+    # _default_encoder_decoder_modalities)
+    encoder_modalities: List[str] = []
+    decoder_modalities: List[str] = []
     distribution_names: Dict[str, str] = {}
     save_x: Dict[str, bool] = {}
     save_z: Dict[str, bool] = {}
@@ -55,11 +65,31 @@ class ComponentConfig(BaseConfigModel):
     @model_validator(mode="before")
     @classmethod
     def _flatten_modalities(cls, data: Any) -> Any:
-        if not isinstance(data, dict) or "modalities" not in data:
+        if not isinstance(data, dict):
             return data
         # copy so the caller's dict (e.g. ApplicationConfig.yaml_raw) is
         # not mutated.
         data = dict(data)
+        for key in ("encoder_modalities", "decoder_modalities"):
+            # None (e.g. an empty YAML entry) means the default: all
+            if key in data and data[key] is None:
+                data.pop(key)
+            if data.get(key) is not None:
+                data[key] = [
+                    GeneralUtils.tensorflow_compatible_str(str(name))
+                    for name in data[key]
+                ]
+        if "modalities" not in data:
+            if "modality_names" in data:
+                return data
+            union: List[str] = []
+            for key in ("encoder_modalities", "decoder_modalities"):
+                for name in data.get(key) or []:
+                    if name not in union:
+                        union.append(name)
+            if not union:
+                return data
+            data["modalities"] = [{"name": name} for name in union]
         modalities = data.pop("modalities")
 
         modality_names: List[str] = []
@@ -82,6 +112,30 @@ class ComponentConfig(BaseConfigModel):
         data["save_x"] = save_x
         data["save_z"] = save_z
         return data
+
+    @model_validator(mode="after")
+    def _default_encoder_decoder_modalities(self) -> "ComponentConfig":
+        # empty means all the modalities; both must be subsets of them
+        for field in ("encoder_modalities", "decoder_modalities"):
+            names = getattr(self, field)
+            if not names:
+                setattr(self, field, list(self.modality_names))
+                continue
+            unknown = [name for name in names if name not in self.modality_names]
+            if unknown:
+                raise ValueError(
+                    f"{field} of component '{self.name}' has modalities "
+                    f"{unknown} that are not in its modalities "
+                    f"{self.modality_names}."
+                )
+            if len(set(names)) != len(names):
+                raise ValueError(
+                    f"{field} of component '{self.name}' has duplicate "
+                    f"modalities: {names}."
+                )
+            # keep the order of modality_names
+            setattr(self, field, [m for m in self.modality_names if m in names])
+        return self
 
     @model_validator(mode="after")
     def _default_n_latent_priors(self) -> "ComponentConfig":

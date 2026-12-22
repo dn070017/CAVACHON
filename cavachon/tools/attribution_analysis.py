@@ -257,7 +257,6 @@ class AttributionAnalysis:
         for component_config in self.model.component_configs:
             component_name = component_config.name
             component_network = self.model.components.get(component_name)
-            modality_names = component_config.modality_names
             component_inputs = Model.prepare_component_inputs(
                 batch=batch,
                 component_config=component_config,
@@ -268,10 +267,10 @@ class AttributionAnalysis:
             )
 
             preprocessor_inputs = Component.prepare_preprocessor_inputs(
-                component_inputs, modality_names
+                component_inputs, component_network.encoder_modalities
             )
-            preprocessor_outputs = component_network.preprocessor(
-                preprocessor_inputs, training=False
+            preprocessor_outputs = dict(
+                component_network.preprocessor(preprocessor_inputs, training=False)
             )
             z_parameters = component_network.encoder(
                 preprocessor_outputs.get(component_network.preprocessor.matrix_key),
@@ -291,6 +290,14 @@ class AttributionAnalysis:
             z_hat_conditional.setdefault(component_name, z_hat)
 
             if component_name == component:
+                if component_network.requires_libsize(modality):
+                    libsize_key = Component.libsize_key(modality)
+                    if libsize_key not in preprocessor_outputs:
+                        # decoder-only modality: the preprocessor does not
+                        # read it, so its library size is computed apart
+                        preprocessor_outputs[libsize_key] = (
+                            component_network.compute_libsize(batch)[modality]
+                        )
                 decoder_inputs = Component.prepare_decoder_inputs(
                     batch=batch,
                     modality_name=modality,

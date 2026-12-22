@@ -229,13 +229,15 @@ class ApplicationConfig(BaseConfigModel):
         # 8. Validate analysis entries
         # 7a. clustering, differential_analysis,
         # hierarchical_differential_analysis, conditional_attribution_scores
+        for clustering in self.analysis.clustering:
+            self._check_component_modality(clustering, comp_map)
+        # these decode the modality, so the component must decode it
         for entry in chain(
-            self.analysis.clustering,
             self.analysis.differential_analysis,
             self.analysis.hierarchical_differential_analysis,
             self.analysis.conditional_attribution_scores,
         ):
-            self._check_component_modality(entry, comp_map)
+            self._check_component_modality(entry, comp_map, decoded=True)
 
         # 7b. visualize_embedding (modality only)
         for viz in self.analysis.visualize_embedding:
@@ -268,7 +270,7 @@ class ApplicationConfig(BaseConfigModel):
 
         # 7d. differential_attribution_analysis gate
         for diff_attr in self.analysis.differential_attribution_analysis:
-            self._check_component_modality(diff_attr, comp_map)
+            self._check_component_modality(diff_attr, comp_map, decoded=True)
             for wrt in diff_attr.with_respect_to:
                 if wrt not in comp_map:
                     raise KeyError(
@@ -321,10 +323,12 @@ class ApplicationConfig(BaseConfigModel):
 
     @staticmethod
     def _check_component_modality(
-        entry: Any, comp_map: Dict[str, ComponentConfig]
+        entry: Any, comp_map: Dict[str, ComponentConfig], decoded: bool = False
     ) -> None:
         """Check that the component of an analysis entry exists and
-        contains the modality of the entry."""
+        contains the modality of the entry. With ``decoded``, the
+        component must also decode the modality (be in its
+        decoder_modalities)."""
         comp_cfg = comp_map.get(entry.component)
         if comp_cfg is None:
             raise KeyError(f"'{entry.component}' is not in the config of components.")
@@ -332,6 +336,11 @@ class ApplicationConfig(BaseConfigModel):
             raise KeyError(
                 f"'{entry.modality}' is not in the config of component "
                 f"'{entry.component}'."
+            )
+        if decoded and entry.modality not in comp_cfg.decoder_modalities:
+            raise KeyError(
+                f"'{entry.modality}' is not in the decoder_modalities of "
+                f"component '{entry.component}', so it cannot be decoded."
             )
 
     @staticmethod
