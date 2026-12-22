@@ -5,7 +5,6 @@ Mocked: ReflectionHandler.get_class_by_name -> FakeParameterizerLayer
 """
 
 import numpy as np
-import pytest
 import tensorflow as tf
 
 from cavachon.environment.constants import Constants
