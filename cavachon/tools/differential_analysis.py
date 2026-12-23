@@ -78,6 +78,13 @@ class DifferentialAnalysis:
         self.batch_effect_encoders: Dict[str, Dict[str, LabelEncoder]] = (
             batch_effect_encoders or {}
         )
+        # computed once per instance and reused by every comparison
+        # (both only depend on self.mdata and self.model): the decoding
+        # reference of each component, and z_hat of every cell
+        self.decoding_references: Dict[
+            str, Tuple[Dict[str, tf.Tensor], Dict[str, float]]
+        ] = dict()
+        self.cell_latents: Optional[Dict[str, tf.Tensor]] = None
 
     def across_clusters_pairwise(
         self,
@@ -381,54 +388,35 @@ class DifferentialAnalysis:
 
         batch_effect, libsize = self.compute_decoding_reference(component, batch_size)
 
+        # every cell is encoded once (deterministic with training=False),
+        # so each round only draws cells and decodes their cached z_hat
+        cell_latents = self.compute_cell_latents(batch_size)
         for _ in tqdm(range(z_sampling_size), desc=desc, leave=False):
-            mdata_group_a = self.sample_mdata_x(
+            # the same draws, in the same order, as sample_mdata_x
+            positions_a = self.sample_cell_positions(
                 index=group_a_index, x_sampling_size=x_sampling_size, rng=rng
             )
-            mdata_group_b = self.sample_mdata_x(
+            positions_b = self.sample_cell_positions(
                 index=group_b_index, x_sampling_size=x_sampling_size, rng=rng
-            )
-            dataloader_group_a = DataLoader(
-                mdata_group_a,
-                batch_size,
-                self.batch_effect_colnames,
-                self.distribution_names,
-                self.batch_effect_encoders,
-            )
-            dataloader_group_b = DataLoader(
-                mdata_group_b,
-                batch_size,
-                self.batch_effect_colnames,
-                self.distribution_names,
-                self.batch_effect_encoders,
-            )
-            batch_size = min(
-                dataloader_group_a.batch_size, dataloader_group_b.batch_size
             )
             # A_i and B_i are compared: decode both with one batch effect
             batch_index = self.sample_batch_index(batch_effect, x_sampling_size, rng)
-            x_means_a_list.append(
-                self.compute_x_means(
-                    dataset=dataloader_group_a.dataset,
-                    component=component,
-                    modality=modality,
-                    batch_effect=batch_effect,
-                    batch_size=batch_size,
-                    libsize=libsize,
-                    batch_index=batch_index,
+            for positions, x_means_list in (
+                (positions_a, x_means_a_list),
+                (positions_b, x_means_b_list),
+            ):
+                x_means_list.append(
+                    self.decode_x_means(
+                        cell_latents=cell_latents,
+                        positions=positions,
+                        component=component,
+                        modality=modality,
+                        batch_effect=batch_effect,
+                        batch_index=batch_index,
+                        batch_size=batch_size,
+                        libsize=libsize,
+                    )
                 )
-            )
-            x_means_b_list.append(
-                self.compute_x_means(
-                    dataset=dataloader_group_b.dataset,
-                    component=component,
-                    modality=modality,
-                    batch_effect=batch_effect,
-                    batch_size=batch_size,
-                    libsize=libsize,
-                    batch_index=batch_index,
-                )
-            )
 
         x_means_a = np.vstack(x_means_a_list)
         x_means_b = np.vstack(x_means_b_list)
@@ -486,6 +474,8 @@ class DifferentialAnalysis:
             both keyed by modality name (the library size only for the
             modalities that scale by it).
         """
+        if component in self.decoding_references:
+            return self.decoding_references[component]
         batch_effects: Dict[str, List[tf.Tensor]] = dict()
         libsizes: Dict[str, List[np.ndarray]] = dict()
         dataloader = DataLoader(
@@ -515,7 +505,50 @@ class DifferentialAnalysis:
             modality_name: float(np.median(np.concatenate(values)))
             for modality_name, values in libsizes.items()
         }
+        self.decoding_references[component] = (batch_effect, libsize)
         return batch_effect, libsize
+
+    def compute_cell_latents(self, batch_size: int = 128) -> Dict[str, tf.Tensor]:
+        """z_hat of every cell of ``self.mdata``, keyed by component, in
+        the row order of the modalities (see ``cell_positions``).
+
+        Encoded with ``training=False``, where the latents are the means
+        of their distributions, so a cell always gets the same z_hat:
+        computed in one pass on the first call and cached for the
+        instance.
+
+        Parameters
+        ----------
+        batch_size: int, optional
+            batch size used for the pass. Defaults to 128.
+
+        Returns
+        -------
+        Dict[str, tf.Tensor]
+            z_hat of each component, with shape (n_obs, n_latent_dims).
+        """
+        if self.cell_latents is not None:
+            return self.cell_latents
+        latents: Dict[str, List[tf.Tensor]] = dict()
+        dataloader = DataLoader(
+            self.mdata,
+            batch_size,
+            self.batch_effect_colnames,
+            self.distribution_names,
+            self.batch_effect_encoders,
+        )
+        for batch in dataloader:
+            z = self.model.encode(batch, training=False)[Constants.MODEL_OUTPUTS_Z]
+            z_hat = self.model.hierarchical_encode(batch, z, training=False)[
+                Constants.MODEL_OUTPUTS_Z_HAT
+            ]
+            for component_name, value in z_hat.items():
+                latents.setdefault(component_name, []).append(value)
+        self.cell_latents = {
+            component_name: tf.concat(values, axis=0)
+            for component_name, values in latents.items()
+        }
+        return self.cell_latents
 
     @staticmethod
     def sample_batch_index(
@@ -671,6 +704,155 @@ class DifferentialAnalysis:
                 adata_dict[mod] = adata_sampled
 
         return mu.MuData(adata_dict)
+
+    def cell_positions(self, index: Union[pd.Index, Sequence[str]]) -> np.ndarray:
+        """Rows of the cells of ``index`` in ``self.mdata`` (the rows of
+        ``compute_cell_latents`` and ``compute_decoding_reference``).
+
+        Raises
+        ------
+        ValueError
+            if the modalities don't list the same cells in the same
+            order (the DataLoader pairs their rows by position), or the
+            cell names are not unique.
+        KeyError
+            if a cell of ``index`` is not in ``self.mdata``.
+        """
+        modalities = list(self.mdata.mod.values())
+        obs_names = modalities[0].obs_names
+        if any(not adata.obs_names.equals(obs_names) for adata in modalities[1:]):
+            raise ValueError(
+                "The modalities of mdata must list the same cells in the same order."
+            )
+        if not obs_names.is_unique:
+            raise ValueError("The cell names of mdata must be unique.")
+        positions = obs_names.get_indexer(np.asarray(index))
+        if np.any(positions < 0):
+            missing = np.asarray(index)[positions < 0]
+            raise KeyError(f"Cells not in mdata: {list(missing[:5])}")
+        return positions
+
+    def sample_cell_positions(
+        self,
+        index: Union[pd.Index, Sequence[str]],
+        x_sampling_size: int = 2500,
+        rng: Optional[np.random.Generator] = None,
+    ) -> np.ndarray:
+        """Draw ``x_sampling_size`` cells of ``index`` with replacement
+        (the same draw as ``sample_mdata_x``) and return their rows in
+        ``self.mdata`` (see ``cell_positions``).
+
+        Parameters
+        ----------
+        index : Union[pd.Index, Sequence[str]]
+            the samples to be sampled from.
+
+        x_sampling_size: int, optional
+            how many x to sample, by default 2500.
+
+        rng: np.random.Generator, optional
+            the generator to draw with. Defaults to None: a fresh
+            unseeded one.
+
+        Returns
+        -------
+        np.ndarray
+            the rows of the sampled cells, with shape (x_sampling_size,).
+        """
+        rng = rng if rng is not None else np.random.default_rng()
+        index_sampled = rng.choice(np.asarray(index), x_sampling_size, replace=True)
+        return self.cell_positions(index_sampled)
+
+    def decode_x_means(
+        self,
+        cell_latents: Mapping[str, tf.Tensor],
+        positions: np.ndarray,
+        component: str,
+        modality: str,
+        batch_effect: Mapping[str, tf.Tensor],
+        batch_index: np.ndarray,
+        batch_size: int = 128,
+        libsize: Optional[Mapping[str, float]] = None,
+    ) -> np.ndarray:
+        """Means of the generative data of the cells at ``positions``,
+        decoded from their cached z_hat (``compute_cell_latents``). Gives
+        the same means as ``compute_x_means`` with ``training=False`` on
+        those cells, without encoding them again.
+
+        Parameters
+        ----------
+        cell_latents: Mapping[str, tf.Tensor]
+            z_hat of every cell, keyed by component (see
+            ``compute_cell_latents``).
+
+        positions: np.ndarray
+            the rows of the decoded cells (see ``sample_cell_positions``).
+
+        component: str
+            generative result of `modality` from which component to
+            used.
+
+        modality: str
+            which modality to used from the generative result of
+            `component`.
+
+        batch_effect: Mapping[str, tf.Tensor]
+            the batch effect tensors, keyed by modality (see
+            ``compute_decoding_reference``).
+
+        batch_index: np.ndarray
+            for every decoded cell, in order, the index of the cell of
+            ``batch_effect`` whose batch effect it is decoded with (see
+            ``sample_batch_index``).
+
+        batch_size: int, optional
+            batch size used for decoding. Defaults to 128.
+
+        libsize: Mapping[str, float], optional
+            library size every cell is decoded at, keyed by modality
+            (see ``compute_decoding_reference``). Defaults to None.
+
+        Returns
+        -------
+        np.ndarray
+            the means of the generative data distribution, with shape
+            (len(positions), n_vars).
+        """
+        dist_x_z_name = self.model.components.get(component).distribution_names.get(
+            modality
+        )
+        dist_x_z_class = ReflectionHandler.get_class_by_name(
+            dist_x_z_name, "distributions", "Distribution"
+        )
+        x_means = []
+        for start in range(0, len(positions), batch_size):
+            batch_positions = positions[start : start + batch_size]
+            n_obs_batch = len(batch_positions)
+            z_hat = {
+                component_name: tf.gather(values, batch_positions, axis=0)
+                for component_name, values in cell_latents.items()
+            }
+            batch = {
+                f"{modality_name}_{Constants.TENSOR_NAME_BATCH}": tf.gather(
+                    batch_effect[modality_name],
+                    batch_index[start : start + n_obs_batch],
+                    axis=0,
+                )
+                for modality_name in self.mdata.mod.keys()
+            }
+            decode_outputs = self.model.decode(
+                batch,
+                z_hat,
+                components=[component],
+                training=False,
+                libsize=self.constant_libsize(libsize, n_obs_batch),
+            )
+            x_parameters = decode_outputs[Constants.MODEL_OUTPUTS_X_PARAMS].get(
+                f"{component}_{modality}_{Constants.MODEL_OUTPUTS_X_PARAMS}"
+            )
+            dist_x_z = dist_x_z_class.from_parameterizer_output(x_parameters)
+            x_means.append(dist_x_z.mean().numpy())
+        return np.vstack(x_means)
 
     def compute_x_means(
         self,

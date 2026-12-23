@@ -325,7 +325,7 @@ def test_run_parameter_columns_match_differential_analysis(monkeypatch):
     mdata = donor_recipient_mdata()
     hdeg = make_hda(mdata).between_groups("d", "r", "a", "RNA", "cluster", seed=1)
     da = DifferentialAnalysis(mdata, identity_model(3))
-    monkeypatch.setattr(da, "compute_x_means", lambda **kw: np.zeros((1, 3)))
+    monkeypatch.setattr(da, "decode_x_means", lambda **kw: np.zeros((1, 3)))
     deg = da.between_two_groups(
         ["cell0"], ["cell3"], "a", "RNA", use_cluster="cluster", seed=1
     )

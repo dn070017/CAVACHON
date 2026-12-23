@@ -284,15 +284,16 @@ def test_between_two_groups_end_to_end_statistics():
 def test_between_two_groups_dataloader_arguments_and_sample_counts(monkeypatch):
     mdata = two_group_mdata()
     encoders = {"RNA": {}}
-    da = make_analysis(mdata, batch_effect_encoders=encoders)
+    model = identity_model(3)
+    da = make_analysis(mdata, model, batch_effect_encoders=encoders)
     calls = []
-    real_sample = da.sample_mdata_x
+    real_sample = da.sample_cell_positions
 
     def spy(index, x_sampling_size, rng):
         calls.append((list(index), x_sampling_size))
         return real_sample(index=index, x_sampling_size=x_sampling_size, rng=rng)
 
-    monkeypatch.setattr(da, "sample_mdata_x", spy)
+    monkeypatch.setattr(da, "sample_cell_positions", spy)
     da.between_two_groups(
         pd.Index(["cell0"]),
         pd.Index(["cell3"]),
@@ -302,16 +303,86 @@ def test_between_two_groups_dataloader_arguments_and_sample_counts(monkeypatch):
         x_sampling_size=7,
         batch_size=4,
     )
-    # one loader over the whole mdata + two per z sample
-    assert len(FakeDataLoader.instances) == 1 + 2 * 3
-    first = FakeDataLoader.instances[0]
-    assert first.mdata is mdata
-    assert first.batch_size == 4
-    assert first.batch_effect_colnames == {"RNA": []}
-    assert first.distribution_names == {"RNA": "FakeDist"}
-    assert first.batch_effect_encoders is encoders
+    # two loaders over the whole mdata (decoding reference, cell latents),
+    # none per z sample: the sampled cells are decoded from cached z_hat
+    assert len(FakeDataLoader.instances) == 2
+    for loader in FakeDataLoader.instances:
+        assert loader.mdata is mdata
+        assert loader.batch_size == 4
+        assert loader.batch_effect_colnames == {"RNA": []}
+        assert loader.distribution_names == {"RNA": "FakeDist"}
+        assert loader.batch_effect_encoders is encoders
     assert calls == [(["cell0"], 7), (["cell3"], 7)] * 3
-    assert all(dl.mdata.n_obs == 7 for dl in FakeDataLoader.instances[1:])
+    # 6 cells in batches of 4: encoded once; 3 rounds x 2 groups x 7 cells
+    # in batches of 4 decoded
+    assert len(model.encode_calls) == 2
+    assert len(model.decode_calls) == 3 * 2 * 2
+
+
+def test_between_two_groups_reuses_the_caches_across_comparisons():
+    mdata = two_group_mdata()
+    model = identity_model(3)
+    da = make_analysis(mdata, model)
+    for _ in range(3):
+        da.between_two_groups(
+            ["cell0"], ["cell3"], "comp", "RNA", z_sampling_size=1, x_sampling_size=2
+        )
+    # one pass for the reference and one for the latents, for all three
+    assert len(FakeDataLoader.instances) == 2
+    assert len(model.encode_calls) == 1
+    assert set(da.decoding_references) == {"comp"}
+
+
+def test_decode_x_means_matches_compute_x_means():
+    # cells with distinct counts and batch effects, decoded both ways
+    X = np.arange(18, dtype=float).reshape(6, 3)
+    mdata = make_mdata(X, batch=np.arange(6) * 10)
+    da = make_analysis(mdata)
+    batch_effect, libsize = da.compute_decoding_reference("comp", 4)
+    positions = np.array([5, 0, 3, 3, 1])
+    batch_index = np.array([1, 4, 0, 2, 5])
+
+    cached = da.decode_x_means(
+        da.compute_cell_latents(4),
+        positions,
+        "comp",
+        "RNA",
+        batch_effect,
+        batch_index,
+        batch_size=2,
+        libsize=libsize,
+    )
+    dataset = dataset_from(X[positions], np.zeros((5, 1)))
+    encoded = da.compute_x_means(
+        dataset,
+        "comp",
+        "RNA",
+        batch_effect,
+        batch_size=2,
+        libsize=libsize,
+        batch_index=batch_index,
+    )
+    np.testing.assert_allclose(cached, encoded)
+    np.testing.assert_allclose(cached, X[positions] + 10 * batch_index[:, None])
+
+
+def test_sample_cell_positions_draws_like_sample_mdata_x():
+    da = make_analysis(two_group_mdata())
+    index = ["cell4", "cell1", "cell2"]
+    positions = da.sample_cell_positions(index, 9, rng=np.random.default_rng(5))
+    sampled = da.sample_mdata_x(index, 9, rng=np.random.default_rng(5))
+    names = np.asarray(da.mdata["RNA"].obs_names)[positions]
+    # the same cells, in the same order (sample_mdata_x makes names unique)
+    np.testing.assert_array_equal(
+        da.mdata["RNA"][names].X, np.asarray(sampled["RNA"].X)
+    )
+    assert set(names) <= set(index)
+
+
+def test_cell_positions_unknown_cell_raises():
+    da = make_analysis(two_group_mdata())
+    with pytest.raises(KeyError):
+        da.cell_positions(["cell0", "nope"])
 
 
 def test_between_two_groups_stacks_all_z_samples(monkeypatch):
@@ -319,7 +390,7 @@ def test_between_two_groups_stacks_all_z_samples(monkeypatch):
     draws = iter(
         [np.full((2, 3), v, dtype=float) for v in (1, 0, 2, 0, 3, 0)]
     )  # a, b, a, b, a, b
-    monkeypatch.setattr(da, "compute_x_means", lambda **kw: next(draws))
+    monkeypatch.setattr(da, "decode_x_means", lambda **kw: next(draws))
     captured = {}
     real_bf = da.compute_bayesian_factor
 
@@ -342,7 +413,7 @@ def test_between_two_groups_sorts_by_larger_bayes_factor(monkeypatch):
     a = np.array([[1, 1, 1], [0, 1, 1], [1, 1, 1], [0, 1, 0]], dtype=float)
     b = np.full((4, 3), 0.5)
     draws = iter([a, b])
-    monkeypatch.setattr(da, "compute_x_means", lambda **kw: next(draws))
+    monkeypatch.setattr(da, "decode_x_means", lambda **kw: next(draws))
     result = da.between_two_groups(
         ["cell0"], ["cell3"], "comp", "RNA", z_sampling_size=1, x_sampling_size=4
     )
@@ -363,7 +434,7 @@ def test_between_two_groups_sorts_by_larger_bayes_factor(monkeypatch):
 
 def test_between_two_groups_group_labels(monkeypatch):
     da = make_analysis(two_group_mdata())
-    monkeypatch.setattr(da, "compute_x_means", lambda **kw: np.zeros((1, 3)))
+    monkeypatch.setattr(da, "decode_x_means", lambda **kw: np.zeros((1, 3)))
     labelled = da.between_two_groups(
         ["cell0"],
         ["cell3"],
@@ -481,7 +552,7 @@ def test_between_two_groups_significance_threshold(monkeypatch):
     b = np.full((4, 3), 0.5)
     for threshold, expected in ((3.2, {"g0", "g2"}), (1.0, {"g0", "g1", "g2"})):
         draws = iter([a, b])
-        monkeypatch.setattr(da, "compute_x_means", lambda **kw: next(draws))
+        monkeypatch.setattr(da, "decode_x_means", lambda **kw: next(draws))
         result = da.between_two_groups(
             ["cell0"],
             ["cell3"],
@@ -502,7 +573,7 @@ def test_between_two_groups_identical_groups_sort_last(monkeypatch):
     a = np.array([[1.0, 2.0, 3.0]] * 4)
     b = np.array([[0.0, 2.0, 5.0]] * 4)  # g1 equal, g0 A>B, g2 B>A
     draws = iter([a, b])
-    monkeypatch.setattr(da, "compute_x_means", lambda **kw: next(draws))
+    monkeypatch.setattr(da, "decode_x_means", lambda **kw: next(draws))
     result = da.between_two_groups(
         ["cell0"], ["cell3"], "comp", "RNA", z_sampling_size=1, x_sampling_size=4
     )
