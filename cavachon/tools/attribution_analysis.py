@@ -153,7 +153,7 @@ class AttributionAnalysis:
                 for var in selected_variables
             ]
         else:
-            selected_indices = range(self.mdata[modality].var.shape[0])
+            selected_indices = list(range(self.mdata[modality].var.shape[0]))
 
         progress_message = "Computing integrated gradient"
         # DataLoader.__init__ always builds the dataset.
@@ -166,50 +166,56 @@ class AttributionAnalysis:
             outputs = self.model(batch, training=False)
             z = outputs[f"{with_respect_to}_{Constants.MODEL_OUTPUTS_Z}"]
             unintegrated_gradients_batch = None
+            # the point on the path is the input the derivatives are
+            # taken at, so the gradient is f'(alpha * z), not
+            # alpha * f'(alpha * z)
+            n_cells, n_latent_dims = z.shape
             for alpha in tqdm([x / steps for x in range(steps)]):
-                with tf.GradientTape(
-                    watch_accessed_variables=False, persistent=True
-                ) as tape:
-                    # the point on the path is the watched input, so the
-                    # gradient is f'(alpha * z), not alpha * f'(alpha * z)
-                    z_variable = tf.constant(alpha * z)
-                    tape.watch(z_variable)
-
-                    attribution_target = self.compute_attribution_target_batch(
-                        batch=batch,
-                        component=component,
-                        modality=modality,
-                        with_respect_to=with_respect_to,
-                        z_variable=z_variable,
+                z_variable = tf.constant(alpha * z)
+                # forward mode: one Jacobian-vector product per latent dim
+                # gives d target / d z_k of every feature at once, so a
+                # step costs n_latent_dims forward passes instead of one
+                # backward pass per feature (the cells of a batch don't
+                # affect each other, so one tangent covers all of them)
+                gradients_tmp = []
+                for latent_dim in range(n_latent_dims):
+                    tangent = tf.one_hot(
+                        tf.fill([n_cells], latent_dim),
+                        n_latent_dims,
+                        dtype=z_variable.dtype,
+                    )
+                    with tf.autodiff.ForwardAccumulator(
+                        primals=z_variable, tangents=tangent
+                    ) as accumulator:
+                        attribution_target = self.compute_attribution_target_batch(
+                            batch=batch,
+                            component=component,
+                            modality=modality,
+                            with_respect_to=with_respect_to,
+                            z_variable=z_variable,
+                        )
+                    gradients_k_dim = accumulator.jvp(attribution_target)
+                    if gradients_k_dim is None:
+                        # the target doesn't depend on this latent at all
+                        raise ValueError(
+                            f"'{with_respect_to}' (with_respect_to) is not "
+                            f"upstream of '{component}': the outputs of "
+                            f"'{component}' don't depend on its latent. Use "
+                            f"'{component}' or one of its ancestors "
+                            "(conditioned_on_z / conditioned_on_z_hat)."
+                        )
+                    gradients_tmp.append(
+                        tf.gather(gradients_k_dim, selected_indices, axis=1)
                     )
 
-                    gradients_tmp = []
-                    for index in selected_indices:
-                        selector = np.zeros((attribution_target.shape[1], 1))
-                        selector[index][0] = 1
-                        selector = tf.convert_to_tensor(selector, dtype=tf.float32)
+                # (n_cells, n_latent_dims, n_selected_features)
+                gradients = tf.stack(gradients_tmp, axis=1)
+                scaled_gradients = 1 / steps * tf.expand_dims(z, -1) * gradients
 
-                        gradients_j_feature = tape.gradient(
-                            tf.matmul(attribution_target, selector), z_variable
-                        )
-                        if gradients_j_feature is None:
-                            # the target doesn't depend on this latent at all
-                            raise ValueError(
-                                f"'{with_respect_to}' (with_respect_to) is not "
-                                f"upstream of '{component}': the outputs of "
-                                f"'{component}' don't depend on its latent. Use "
-                                f"'{component}' or one of its ancestors "
-                                "(conditioned_on_z / conditioned_on_z_hat)."
-                            )
-                        gradients_tmp.append(gradients_j_feature.numpy())
-
-                    gradients = tf.stack(gradients_tmp, axis=-1)
-                    scaled_gradients = 1 / steps * tf.expand_dims(z, -1) * gradients
-
-                    if unintegrated_gradients_batch is None:
-                        unintegrated_gradients_batch = scaled_gradients
-                    else:
-                        unintegrated_gradients_batch += scaled_gradients
+                if unintegrated_gradients_batch is None:
+                    unintegrated_gradients_batch = scaled_gradients
+                else:
+                    unintegrated_gradients_batch += scaled_gradients
 
             if reduce_features:
                 # after the step loop: |.| of the integrated gradient
