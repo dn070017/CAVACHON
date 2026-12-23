@@ -797,6 +797,31 @@ class InteractiveVisualization:
         return figs, list(scores_per_dim)
 
     @staticmethod
+    def radviz_vertices(n_dims: int) -> Tuple[np.ndarray, np.ndarray]:
+        """Vertices of the RadViz anchors: a regular polygon on the unit
+        circle whose bottom edge is horizontal.
+
+        The first two anchors are the bottom edge (left, then right) and
+        the rest follow counter-clockwise: two anchors lie on a
+        horizontal line, three make a triangle with the third on top, and
+        four a square.
+
+        Parameters
+        ----------
+        n_dims: int
+            number of anchors.
+
+        Returns
+        -------
+        Tuple[np.ndarray, np.ndarray]
+            x and y of each anchor.
+        """
+        # the bottom edge is centred under the origin: its two ends are
+        # half a step (pi / n) on either side of -pi / 2
+        angles = -np.pi / 2 - np.pi / n_dims + 2 * np.pi * np.arange(n_dims) / n_dims
+        return np.cos(angles), np.sin(angles)
+
+    @staticmethod
     def differential_attribution_radviz(
         data: pd.DataFrame,
         with_respect_to: List[str],
@@ -809,8 +834,11 @@ class InteractiveVisualization:
     ) -> plotly.graph_objs._figure.Figure:
         """Create a RadViz projection of per-component DEG attributions.
 
-        Each component in ``with_respect_to`` is placed on a circle. A DEG
-        is positioned at the weighted average of those vertices, using the
+        Each component in ``with_respect_to`` is a vertex of a regular
+        polygon with a horizontal bottom edge (see ``radviz_vertices``):
+        two components on a horizontal line, three a triangle, four a
+        square. A DEG is positioned at the weighted average of those
+        vertices, using the
         absolute contributions (``abs_contrib_<component>``) as weights.
         Points are colored by the sign of the log fold-change and sized by
         its absolute value.
@@ -863,10 +891,9 @@ class InteractiveVisualization:
         if missing:
             raise ValueError(f"Missing contribution columns: {missing}")
 
-        n_dims = len(with_respect_to)
-        angles = np.linspace(0, 2 * np.pi, n_dims, endpoint=False)
-        vertex_x = np.cos(angles)
-        vertex_y = np.sin(angles)
+        vertex_x, vertex_y = InteractiveVisualization.radviz_vertices(
+            len(with_respect_to)
+        )
 
         weights = data[contrib_columns].to_numpy(dtype=float)
         weights = np.maximum(weights, 0.0)
@@ -901,19 +928,24 @@ class InteractiveVisualization:
         )
 
         for i, comp in enumerate(with_respect_to):
+            # labels sit at the vertices, pushed outwards so they don't
+            # cover the points there
             fig.add_annotation(
                 x=vertex_x[i],
                 y=vertex_y[i],
                 text=comp,
                 showarrow=False,
                 font=dict(size=14),
+                xshift=20 * vertex_x[i],
+                yshift=20 * vertex_y[i],
             )
 
-        theta = np.linspace(0, 2 * np.pi, 200)
+        # outline of the polygon (a segment for two components): every
+        # point lies inside it
         fig.add_trace(
             go.Scatter(
-                x=np.cos(theta),
-                y=np.sin(theta),
+                x=np.append(vertex_x, vertex_x[0]),
+                y=np.append(vertex_y, vertex_y[0]),
                 mode="lines",
                 line=dict(color="lightgray", width=1),
                 hoverinfo="skip",

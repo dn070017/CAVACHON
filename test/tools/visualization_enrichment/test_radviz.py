@@ -48,14 +48,15 @@ class TestProjection:
     def test_positions(self, data):
         fig = InteractiveVisualization.differential_attribution_radviz(data, WRT)
         pts = points(fig)
-        # vertices at angles 0, 90, 180, 270 degrees
-        assert pts["g0"][:2] == pytest.approx((1.0, 0.0))
+        # square: c0 bottom-left, c1 bottom-right, c2 top-right, c3 top-left
+        h = np.sqrt(0.5)
+        assert pts["g0"][:2] == pytest.approx((-h, -h))
         assert pts["g1"][:2] == pytest.approx((0.0, 0.0), abs=1e-12)  # c1 + c3
         assert pts["g2"][:2] == pytest.approx((0.0, 0.0), abs=1e-12)  # c0 + c2
         # all-zero weights -> origin
         assert pts["g3"][:2] == pytest.approx((0.0, 0.0))
         # negative weights are clipped to 0 -> only c3 counts
-        assert pts["g4"][:2] == pytest.approx((0.0, -1.0), abs=1e-12)
+        assert pts["g4"][:2] == pytest.approx((-h, h))
 
     def test_direction_and_size(self, data):
         fig = InteractiveVisualization.differential_attribution_radviz(data, WRT)
@@ -95,19 +96,56 @@ class TestProjection:
         pd.testing.assert_frame_equal(data, before)
 
 
+class TestVertices:
+    def test_two_components_lie_on_a_horizontal_line(self):
+        x, y = InteractiveVisualization.radviz_vertices(2)
+        np.testing.assert_allclose(x, [-1.0, 1.0], atol=1e-12)
+        np.testing.assert_allclose(y, [0.0, 0.0], atol=1e-12)
+
+    def test_three_components_make_a_triangle_with_a_flat_bottom(self):
+        x, y = InteractiveVisualization.radviz_vertices(3)
+        # bottom-left, bottom-right, then the apex above their midpoint
+        np.testing.assert_allclose(x, [-np.sqrt(0.75), np.sqrt(0.75), 0.0], atol=1e-12)
+        np.testing.assert_allclose(y, [-0.5, -0.5, 1.0], atol=1e-12)
+
+    def test_four_components_make_a_square(self):
+        x, y = InteractiveVisualization.radviz_vertices(4)
+        h = np.sqrt(0.5)
+        np.testing.assert_allclose(x, [-h, h, h, -h], atol=1e-12)
+        np.testing.assert_allclose(y, [-h, -h, h, h], atol=1e-12)
+
+    @pytest.mark.parametrize("n_dims", [2, 3, 4, 5, 6, 7])
+    def test_bottom_edge_is_horizontal_and_lowest(self, n_dims):
+        x, y = InteractiveVisualization.radviz_vertices(n_dims)
+        np.testing.assert_allclose(np.hypot(x, y), 1.0)
+        assert y[0] == pytest.approx(y[1])
+        assert x[0] < x[1]
+        assert y[0] == pytest.approx(y.min())
+        # a regular polygon: equal edges
+        edges = np.hypot(np.diff(np.append(x, x[0])), np.diff(np.append(y, y[0])))
+        if n_dims > 2:
+            np.testing.assert_allclose(edges, edges[0])
+
+
 class TestDecorations:
     def test_annotations_circle_and_layout(self, data):
         fig = InteractiveVisualization.differential_attribution_radviz(
             data, WRT, title="R", width=500
         )
         assert [a.text for a in fig.layout.annotations] == WRT
-        assert fig.layout.annotations[1].x == pytest.approx(0.0, abs=1e-12)
-        assert fig.layout.annotations[1].y == pytest.approx(1.0)
-        circle = fig.data[-1]
-        assert circle.mode == "lines"
-        assert circle.showlegend is False
-        assert len(circle.x) == 200
-        np.testing.assert_allclose(np.hypot(circle.x, circle.y), 1.0)
+        h = np.sqrt(0.5)
+        assert fig.layout.annotations[1].x == pytest.approx(h)
+        assert fig.layout.annotations[1].y == pytest.approx(-h)
+        # labels are pushed outwards from the vertex
+        assert fig.layout.annotations[1].xshift > 0
+        assert fig.layout.annotations[1].yshift < 0
+        outline = fig.data[-1]
+        assert outline.mode == "lines"
+        assert outline.showlegend is False
+        # the closed square through the vertices
+        x, y = InteractiveVisualization.radviz_vertices(4)
+        np.testing.assert_allclose(outline.x, np.append(x, x[0]))
+        np.testing.assert_allclose(outline.y, np.append(y, y[0]))
         assert fig.layout.title.text == "R"
         assert fig.layout.width == 500
         assert fig.layout.xaxis.scaleanchor == "y"
