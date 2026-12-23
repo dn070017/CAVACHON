@@ -1,7 +1,6 @@
 from typing import Dict, Mapping, Optional, Sequence
 
 import tensorflow as tf
-import tensorflow_probability as tfp
 
 from cavachon.environment.constants import Constants
 from cavachon.modules.parameterizers.parameterizer import Parameterizer
@@ -117,7 +116,41 @@ class IndependentBernoulliParameterizer(Parameterizer):
         eta, offset = inputs
         log_rate = tf.clip_by_value(eta + offset, cls.MIN_LOG_RATE, cls.MAX_LOG_RATE)
         rate = tf.math.exp(log_rate)
-        return rate + tfp.math.log1mexp(rate)
+        return rate + cls.log1mexp(rate)
+
+    @staticmethod
+    def log1mexp(x: tf.Tensor) -> tf.Tensor:
+        """log(1 - exp(-x)) for x > 0, with a finite gradient.
+
+        Same values as tfp.math.log1mexp (log(-expm1(-x)) below log(2),
+        log1p(-exp(-x)) above), but each branch only sees the inputs it
+        is used for. tfp's tf.where feeds every x to both branches: for
+        x below about 1e-7, exp(-x) is 1 in float32, the unused
+        log1p(-exp(-x)) has an infinite gradient, and tf.where turns it
+        into NaN (0 * inf), so the gradient wrt eta was NaN wherever
+        eta + offset < about -16.
+
+        Parameters
+        ----------
+        x: tf.Tensor
+            positive inputs.
+
+        Returns
+        -------
+        tf.Tensor
+            log(1 - exp(-x)).
+
+        """
+        log_2 = tf.math.log(tf.constant(2.0, dtype=x.dtype))
+        small = x < log_2
+        # the unused branch gets log(2), where both are finite
+        x_small = tf.where(small, x, log_2)
+        x_large = tf.where(small, log_2, x)
+        return tf.where(
+            small,
+            tf.math.log(-tf.math.expm1(-x_small)),
+            tf.math.log1p(-tf.math.exp(-x_large)),
+        )
 
     def compute_attribution_target(self, inputs: Mapping[str, tf.Tensor]):
         outputs = self.layer(inputs.get(Constants.TENSOR_NAME_X))

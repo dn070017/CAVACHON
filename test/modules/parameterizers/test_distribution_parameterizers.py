@@ -94,6 +94,26 @@ class TestBernoulli:
         # inside the bounds the logits grow with eta
         assert np.all(grad[0, 1:4] > 0)
 
+    def test_gradient_is_finite_for_tiny_rates(self):
+        # inside the clip bounds but with exp(-rate) == 1 in float32
+        eta = tf.constant([[-39.0, -30.0, -20.0, -17.0, -16.0]])
+        with tf.GradientTape() as tape:
+            tape.watch(eta)
+            out = IndependentBernoulliParameterizer.cloglog_logits(
+                [eta, tf.constant([[0.0]])]
+            )
+        grad = tape.gradient(out, eta).numpy()
+        # logits ~ log(rate) = eta for tiny rates, so d logits / d eta ~ 1
+        np.testing.assert_allclose(out.numpy(), eta.numpy(), rtol=1e-5)
+        np.testing.assert_allclose(grad, 1.0, rtol=1e-5)
+
+    def test_log1mexp_matches_the_closed_form(self):
+        x = np.array([1e-6, 1e-3, 0.5, np.log(2.0), 1.0, 5.0, 20.0])
+        out = IndependentBernoulliParameterizer.log1mexp(tf.constant(x, tf.float32))
+        np.testing.assert_allclose(
+            out.numpy(), np.log(-np.expm1(-x)), rtol=1e-5, atol=1e-6
+        )
+
     def test_without_offset_logits_pass_through(self, fake_layer):
         model = IndependentBernoulliParameterizer.make(
             input_dims=3, event_dims=3, name="b", offset=False
