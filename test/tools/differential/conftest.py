@@ -106,7 +106,8 @@ class FakeDistribution:
 @pytest.fixture
 def fake_dataloader(monkeypatch):
     FakeDataLoader.instances = []
-    for module in (DA_MODULE, HDA_MODULE, DAA_MODULE):
+    # DifferentialAttributionAnalysis loads through the base class
+    for module in (DA_MODULE, HDA_MODULE):
         monkeypatch.setattr(f"{module}.DataLoader", FakeDataLoader)
     return FakeDataLoader
 

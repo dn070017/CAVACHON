@@ -84,7 +84,19 @@ def test_compute_group_latent_mean_across_batches():
     for c in E:
         assert tuple(means[c].shape) == (1, 2)
         np.testing.assert_allclose(means[c].numpy()[0], zB[c], rtol=1e-6)
-    assert len(model.encode_calls) == 2 and not any(model.encode_calls)
+    # one cached pass over all 5 cells in batches of 2
+    assert len(model.encode_calls) == 3 and not any(model.encode_calls)
+
+
+def test_compute_group_latent_mean_reuses_the_cached_pass():
+    daa, model = make_daa()
+    zA, zB, _, _ = expected_terms()
+    daa.compute_group_latent_mean(B_IDX, batch_size=2)
+    means = daa.compute_group_latent_mean(A_IDX, batch_size=2)
+    for c in E:
+        np.testing.assert_allclose(means[c].numpy()[0], zA[c], rtol=1e-6)
+    assert len(FakeDataLoader.instances) == 1
+    assert len(model.encode_calls) == 3
 
 
 def test_compute_group_latent_mean_dataloader_arguments():
@@ -92,7 +104,8 @@ def test_compute_group_latent_mean_dataloader_arguments():
     daa, _ = make_daa(batch_effect_encoders=enc)
     daa.compute_group_latent_mean(["cell0"], batch_size=3)
     loader = FakeDataLoader.instances[-1]
-    assert list(loader.mdata["RNA"].obs_names) == ["cell0"]
+    # the pass runs over every cell
+    assert list(loader.mdata["RNA"].obs_names) == [f"cell{i}" for i in range(5)]
     assert loader.batch_size == 3
     assert loader.batch_effect_colnames == {}
     assert loader.distribution_names == {}
@@ -418,3 +431,25 @@ def test_differential_attribution_does_not_depend_on_cell_order():
         for m in (mdata, reordered)
     ]
     pd.testing.assert_frame_equal(results[0], results[1])
+
+
+def test_steps_split_across_passes_match_one_pass():
+    # two distinct batch effects -> 2 reference rows; batch_size 3 decodes
+    # one step per pass, batch_size 128 all steps in one pass
+    n = 5
+    mdata = make_mdata(X, batch=[9, 0.25, 9, 9, 9])
+    daa, _ = make_daa(link=lambda t: t * t, mdata=mdata)
+    kwargs = dict(n_steps=n)
+    small = daa.compute_differential_attribution(
+        deg(), "a", "RNA", A_IDX, B_IDX, ["a", "b"], batch_size=3, **kwargs
+    )
+    large = daa.compute_differential_attribution(
+        deg(), "a", "RNA", A_IDX, B_IDX, ["a", "b"], batch_size=128, **kwargs
+    )
+    _, _, d, s0 = expected_terms()
+    ds = d["a"] + d["b"]
+    for c in ("a", "b"):
+        # the additive batch effect doesn't change the gradient
+        expected = 2 * d[c] * (s0 + ds * (n - 1) / (2 * n))
+        np.testing.assert_allclose(small[f"attr_{c}"], expected, rtol=1e-4, atol=1e-4)
+        np.testing.assert_allclose(large[f"attr_{c}"], small[f"attr_{c}"], rtol=1e-5)

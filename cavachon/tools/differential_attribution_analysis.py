@@ -1,13 +1,10 @@
-import gc
 import warnings
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-import muon as mu
 import numpy as np
 import pandas as pd
 import tensorflow as tf
 
-from cavachon.dataloader.dataloader import DataLoader
 from cavachon.environment.constants import Constants
 from cavachon.tools.differential_analysis import DifferentialAnalysis
 from cavachon.utils.reflection_handler import ReflectionHandler
@@ -37,7 +34,8 @@ class DifferentialAttributionAnalysis(DifferentialAnalysis):
         index: Union[pd.Index, Sequence[str]],
         batch_size: int = 128,
     ) -> Mapping[str, tf.Tensor]:
-        """Compute the mean latent code ``z`` for a group of cells.
+        """Compute the mean latent code ``z`` for a group of cells, from
+        the cached z of every cell (see ``compute_cell_z``).
 
         Parameters
         ----------
@@ -56,45 +54,16 @@ class DifferentialAttributionAnalysis(DifferentialAnalysis):
         if len(index) == 0:
             raise ValueError("Cannot compute group latent mean for an empty index.")
 
-        adata_dict = dict()
-        with warnings.catch_warnings():
-            warnings.simplefilter(action="ignore", category=FutureWarning)
-            warnings.simplefilter(action="ignore", category=UserWarning)
-            for mod, adata in self.mdata.mod.items():
-                adata_dict[mod] = adata[index].copy()
-
-        mdata_group = mu.MuData(adata_dict)
-        dataloader = DataLoader(
-            mdata_group,
-            batch_size,
-            self.batch_effect_colnames,
-            self.distribution_names,
-            self.batch_effect_encoders,
-        )
-
-        sums: Dict[str, List[tf.Tensor]] = dict()
-        counts: Dict[str, List[tf.Tensor]] = dict()
-        for batch in dataloader:
-            encode_outputs = self.model.encode(batch, training=False)
-            z = encode_outputs[Constants.MODEL_OUTPUTS_Z]
-            for component_name, z_component in z.items():
-                sums.setdefault(component_name, [])
-                counts.setdefault(component_name, [])
-                sums[component_name].append(
-                    tf.reduce_sum(z_component, axis=0, keepdims=True)
-                )
-                counts[component_name].append(
-                    tf.cast(tf.shape(z_component)[0], tf.float32)
-                )
-
-        means = dict()
-        for component_name in sums.keys():
-            total_sum = tf.add_n(sums[component_name])
-            total_count = tf.add_n(counts[component_name])
-            means[component_name] = total_sum / total_count
-
-        gc.collect()
-        return means
+        # z of every cell is encoded once and cached for the instance
+        # (``compute_cell_z``), so each group only gathers its rows
+        cell_z = self.compute_cell_z(batch_size)
+        positions = self.cell_positions(index)
+        return {
+            component_name: tf.reduce_mean(
+                tf.gather(z, positions, axis=0), axis=0, keepdims=True
+            )
+            for component_name, z in cell_z.items()
+        }
 
     def compute_reference_batch(
         self, component: str, batch_size: int = 128
@@ -220,6 +189,121 @@ class DifferentialAttributionAnalysis(DifferentialAnalysis):
             return mean
         weights_tensor = tf.constant(weights.reshape(-1, 1), dtype=mean.dtype)
         return tf.reduce_sum(weights_tensor * mean, axis=0, keepdims=True)
+
+    def compute_path_integrated_gradient(
+        self,
+        reference_batch: Mapping[str, tf.Tensor],
+        weights: np.ndarray,
+        libsize: Optional[Mapping[str, float]],
+        component: str,
+        modality: str,
+        z_baseline: Mapping[str, tf.Tensor],
+        delta_z: Mapping[str, tf.Tensor],
+        with_respect_to: List[str],
+        attributed_component: str,
+        feature_indices: tf.Tensor,
+        n_steps: int = 32,
+        batch_size: int = 128,
+    ) -> np.ndarray:
+        """Integrated gradient of the selected features with respect to
+        one component, summed over its latent dimensions (left Riemann
+        sum over ``n_steps`` points of the straight path from
+        ``z_baseline`` to ``z_baseline + delta_z``).
+
+        Only the sum over the latent dimensions is reported, and
+        ``sum_k df/dz_k * delta_z_k`` is the derivative of ``f`` along
+        ``delta_z``: one forward-mode Jacobian-vector product with
+        ``delta_z`` as tangent gives it for every feature at once. The
+        points of the path are decoded together (stacked as rows of one
+        batch, at most ``batch_size`` rows per pass), each against every
+        row of ``reference_batch``, weighted by ``weights``.
+
+        Parameters
+        ----------
+        reference_batch : Mapping[str, tf.Tensor]
+            decoding inputs (see ``compute_reference_batch``).
+
+        weights : np.ndarray
+            weight of each row of ``reference_batch``.
+
+        libsize : Mapping[str, float], optional
+            library size every row is decoded at, keyed by modality.
+
+        component : str
+            component whose modality is decoded.
+
+        modality : str
+            decoded modality.
+
+        z_baseline : Mapping[str, tf.Tensor]
+            component-keyed baseline ``z`` (one row each).
+
+        delta_z : Mapping[str, tf.Tensor]
+            change of ``z`` along the path for each component of
+            ``with_respect_to`` (one row each).
+
+        with_respect_to : List[str]
+            components that move along the path.
+
+        attributed_component : str
+            the component of ``with_respect_to`` attributed.
+
+        feature_indices : tf.Tensor
+            indices of the attributed features in the modality.
+
+        n_steps : int, optional
+            number of Riemann-sum steps. Defaults to 32.
+
+        batch_size : int, optional
+            maximum rows decoded in one pass. Defaults to 128.
+
+        Returns
+        -------
+        np.ndarray
+            attribution of each selected feature, shape
+            ``(n_selected_features,)``. Zero when the decoded modality
+            doesn't depend on ``attributed_component``.
+        """
+        n_reference = int(next(iter(reference_batch.values())).shape[0])
+        weights_tensor = tf.constant(
+            np.asarray(weights).reshape(1, n_reference, 1), dtype=tf.float32
+        )
+        steps_per_pass = max(1, batch_size // n_reference)
+        alphas = np.arange(n_steps, dtype=np.float32) / float(n_steps)
+        total = tf.zeros((int(feature_indices.shape[0]),), dtype=tf.float32)
+        for start in range(0, n_steps, steps_per_pass):
+            alpha_chunk = alphas[start : start + steps_per_pass]
+            n_chunk = len(alpha_chunk)
+            n_rows = n_chunk * n_reference
+            # rows are step-major: every reference row for each step
+            alpha_rows = tf.constant(np.repeat(alpha_chunk, n_reference).reshape(-1, 1))
+            batch = {
+                key: tf.concat([value] * n_chunk, axis=0)
+                for key, value in reference_batch.items()
+            }
+            z_dict = {
+                name: (
+                    z_baseline[name] + alpha_rows * delta_z[name]
+                    if name in with_respect_to
+                    else tf.repeat(z_baseline[name], n_rows, axis=0)
+                )
+                for name in z_baseline.keys()
+            }
+            tangent = tf.repeat(delta_z[attributed_component], n_rows, axis=0)
+            with tf.autodiff.ForwardAccumulator(
+                primals=z_dict[attributed_component], tangents=tangent
+            ) as accumulator:
+                mean = self.compute_differential_attribution_target_batch(
+                    batch, component, modality, z_dict, libsize
+                )
+            jvp = accumulator.jvp(mean)
+            if jvp is None:
+                # the decoded modality doesn't depend on this component
+                continue
+            jvp = tf.gather(jvp, feature_indices, axis=-1)
+            jvp = tf.reshape(jvp, (n_chunk, n_reference, -1))
+            total += tf.reduce_sum(weights_tensor * jvp, axis=(0, 1))
+        return (total / float(n_steps)).numpy()
 
     def compute_differential_attribution(
         self,
@@ -348,84 +432,29 @@ class DifferentialAttributionAnalysis(DifferentialAnalysis):
             axis=-1,
         )
 
-        n_features = int(tf.shape(f_baseline)[-1].numpy().item())
-
-        # Accumulate gradients along the IG path. We keep per-component
-        # watched tensors because slicing a concatenated watched tensor and
-        # passing the slices through Keras models drops the gradient path.
-        accumulated_gradients = {
-            comp_name: tf.zeros(
-                (1, n_features, tf.shape(z_baseline[comp_name])[-1]),
-                dtype=tf.float32,
+        attributions = {
+            comp_name: self.compute_path_integrated_gradient(
+                reference_batch=reference_batch,
+                weights=weights,
+                libsize=libsize,
+                component=component,
+                modality=modality,
+                z_baseline=z_baseline,
+                delta_z=delta_z,
+                with_respect_to=with_respect_to,
+                attributed_component=comp_name,
+                feature_indices=feature_indices,
+                n_steps=n_steps,
+                batch_size=batch_size,
             )
             for comp_name in with_respect_to
         }
-
-        for step in range(n_steps):
-            alpha = float(step) / float(n_steps)
-            with tf.GradientTape(persistent=True) as tape:
-                z_step = {
-                    comp_name: z_baseline[comp_name] + alpha * delta_z[comp_name]
-                    for comp_name in with_respect_to
-                }
-                for comp_name in with_respect_to:
-                    z_step[comp_name] = tf.identity(z_step[comp_name])
-                    tape.watch(z_step[comp_name])
-
-                z_dict_step = {
-                    comp_name: (
-                        z_step[comp_name]
-                        if comp_name in with_respect_to
-                        else z_baseline[comp_name]
-                    )
-                    for comp_name in self.model.components.keys()
-                }
-
-                target = tf.gather(
-                    self.compute_differential_attribution_target_batch(
-                        reference_batch,
-                        component,
-                        modality,
-                        z_dict_step,
-                        libsize,
-                        weights,
-                    ),
-                    feature_indices,
-                    axis=-1,
-                )
-
-                # Gradient calls must stay inside the GradientTape context;
-                # slicing/indexing the target outside the tape creates new
-                # tensors that are no longer connected to the watched source.
-                for feature_index in range(n_features):
-                    for comp_name in with_respect_to:
-                        gradient = tape.gradient(
-                            target[0, feature_index], z_step[comp_name]
-                        )
-                        if gradient is not None:
-                            gradient_tensor = tf.convert_to_tensor(gradient)
-                            accumulated_gradients[comp_name] = tf.tensor_scatter_nd_add(
-                                accumulated_gradients[comp_name],
-                                indices=[[0, feature_index]],
-                                updates=tf.expand_dims(gradient_tensor[0], axis=0),
-                            )
-            del tape
-            gc.collect()
-
-        # Scale by delta_z and divide by number of steps (Riemann sum).
-        attributions = dict()
-        for comp_name in with_respect_to:
-            attributions[comp_name] = (
-                accumulated_gradients[comp_name]
-                * tf.expand_dims(delta_z[comp_name], axis=1)
-                / float(n_steps)
-            )[0].numpy()
 
         # Sum attributions per component.
         attr_columns = dict()
         abs_attr_columns = dict()
         for comp_name in with_respect_to:
-            comp_attr = attributions[comp_name].sum(axis=1)
+            comp_attr = attributions[comp_name]
             attr_columns[f"attr_{comp_name}"] = comp_attr
             abs_attr_columns[f"abs_attr_{comp_name}"] = np.abs(comp_attr)
 

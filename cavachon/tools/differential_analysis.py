@@ -85,6 +85,7 @@ class DifferentialAnalysis:
             str, Tuple[Dict[str, tf.Tensor], Dict[str, float]]
         ] = dict()
         self.cell_latents: Optional[Dict[str, tf.Tensor]] = None
+        self.cell_z: Optional[Dict[str, tf.Tensor]] = None
 
     def across_clusters_pairwise(
         self,
@@ -530,6 +531,7 @@ class DifferentialAnalysis:
         if self.cell_latents is not None:
             return self.cell_latents
         latents: Dict[str, List[tf.Tensor]] = dict()
+        latents_z: Dict[str, List[tf.Tensor]] = dict()
         dataloader = DataLoader(
             self.mdata,
             batch_size,
@@ -544,11 +546,37 @@ class DifferentialAnalysis:
             ]
             for component_name, value in z_hat.items():
                 latents.setdefault(component_name, []).append(value)
+            for component_name, value in z.items():
+                latents_z.setdefault(component_name, []).append(value)
         self.cell_latents = {
             component_name: tf.concat(values, axis=0)
             for component_name, values in latents.items()
         }
+        self.cell_z = {
+            component_name: tf.concat(values, axis=0)
+            for component_name, values in latents_z.items()
+        }
         return self.cell_latents
+
+    def compute_cell_z(self, batch_size: int = 128) -> Dict[str, tf.Tensor]:
+        """z (the encoder outputs, before ``hierarchical_encode``) of
+        every cell of ``self.mdata``, keyed by component, in the row
+        order of the modalities. Computed by the same cached pass as
+        ``compute_cell_latents``.
+
+        Parameters
+        ----------
+        batch_size: int, optional
+            batch size used for the pass. Defaults to 128.
+
+        Returns
+        -------
+        Dict[str, tf.Tensor]
+            z of each component, with shape (n_obs, n_latent_dims).
+        """
+        self.compute_cell_latents(batch_size)
+        assert self.cell_z is not None
+        return self.cell_z
 
     @staticmethod
     def sample_batch_index(
