@@ -78,9 +78,11 @@ def test_safe_filename(value, expected):
     assert _safe_filename(value) == expected
 
 
-def test_output_name():
-    name = EnrichmentAnalysis._output_name(Path("/in"), Path("/in/sub dir/deg.v1.tsv"))
-    assert name == "sub_dir__deg_v1"
+def test_output_path_keeps_the_folders():
+    path = EnrichmentAnalysis._output_path(
+        Path("/in"), Path("/in/shared/sub dir/deg.v1.tsv")
+    )
+    assert path == Path("shared/sub_dir/deg_v1")
 
 
 # ---------------------------------------------------------------------------
@@ -474,7 +476,7 @@ class TestRunDirectory:
         outdirs = [c.kwargs["outdir"] for c in run.call_args_list]
         assert outdirs == [
             Path("/in/enrichment_analysis/a"),
-            Path("/in/enrichment_analysis/sub__c"),
+            Path("/in/enrichment_analysis/sub/c"),
         ]
         kwargs = run.call_args_list[0].kwargs
         assert kwargs["column"] == "K(A>B|Z)"

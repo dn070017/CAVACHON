@@ -492,13 +492,19 @@ class EnrichmentAnalysis:
                 yield filename, table
 
     @staticmethod
-    def _output_name(input_dir: Path, filename: Path) -> str:
-        """Build a stable, filesystem-safe output name from a relative path."""
+    def _output_path(input_dir: Path, filename: Path) -> Path:
+        """Build a stable, filesystem-safe output folder from the path of a
+        table relative to ``input_dir``: the folders are kept, so tables in
+        ``<component>/<modality>/`` get their outputs in the same folders."""
         relative = filename.relative_to(input_dir).with_suffix("")
-        name = "__".join(relative.parts)
-        return "".join(
-            character if character.isalnum() or character in "-_" else "_"
-            for character in name
+        return Path(
+            *(
+                "".join(
+                    character if character.isalnum() or character in "-_" else "_"
+                    for character in part
+                )
+                for part in relative.parts
+            )
         )
 
     def run_directory(
@@ -563,7 +569,7 @@ class EnrichmentAnalysis:
         results: Dict[Path, Optional[Prerank]] = {}
         if n_jobs == 1:
             for filename, table in tables:
-                table_output = output_path / self._output_name(input_path, filename)
+                table_output = output_path / self._output_path(input_path, filename)
                 results[filename] = self.run(
                     deg_table=table,
                     column=column,
@@ -593,7 +599,7 @@ class EnrichmentAnalysis:
                         gene_sets=gene_sets,
                         deg_table=table,
                         column=column,
-                        outdir=output_path / self._output_name(input_path, filename),
+                        outdir=output_path / self._output_path(input_path, filename),
                         terms=terms,
                         min_num_degs=min_num_degs,
                         assets_dir=assets_path,

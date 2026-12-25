@@ -207,7 +207,7 @@ def test_conditional_attribution_one_plot_per_wrt(deps, makedirs):
 
     wf.visualize_conditional_attribution_scores()
 
-    makedirs.assert_called_once_with("/out/attribution_analysis", exist_ok=True)
+    makedirs.assert_any_call("/out/attribution_analysis", exist_ok=True)
     merged = deps.AnnDataUtils.merge_mdata_on_obs_annotation
     assert (
         merged.call_args_list
@@ -255,7 +255,7 @@ def test_conditional_attribution_one_plot_per_wrt(deps, makedirs):
             **common,
             title=title,
             width=800,
-            filename=f"/out/attribution_analysis/rna_child_attribution_wrt_{wrt}_colored_by_cluster_child.html",
+            filename=f"/out/attribution_analysis/safe-child/safe-rna/attribution_wrt_{wrt}_colored_by_cluster_child.html",
         )
         per_dim_title = (
             f"RNA child attribution wrt {wrt} per dimension by cluster_child"
@@ -264,7 +264,7 @@ def test_conditional_attribution_one_plot_per_wrt(deps, makedirs):
             **common,
             title=per_dim_title,
             width=1000,
-            filename=f"/out/attribution_analysis/rna_child_attribution_wrt_{wrt}_per_dimension_by_cluster_child.html",
+            filename=f"/out/attribution_analysis/safe-child/safe-rna/attribution_wrt_{wrt}_per_dimension_by_cluster_child.html",
         )
     # the heatmap values, from the same scores, next to the heatmap
     assert iv.attribution_heatmap_per_dim.call_args_list == [
@@ -279,7 +279,7 @@ def test_conditional_attribution_one_plot_per_wrt(deps, makedirs):
     ]
     for wrt, table in tables.items():
         table.to_csv.assert_called_once_with(
-            f"/out/attribution_analysis/rna_child_attribution_wrt_{wrt}_per_dimension_by_cluster_child.csv"
+            f"/out/attribution_analysis/safe-child/safe-rna/attribution_wrt_{wrt}_per_dimension_by_cluster_child.csv"
         )
 
 

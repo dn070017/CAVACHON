@@ -69,7 +69,7 @@ def test_deg_constructs_analysis_with_workflow_state(deps, makedirs):
     wf = deg_workflow([deg_cfg()])
     wf.perform_differential_analysis()
 
-    makedirs.assert_called_once_with("/out/differential_analysis", exist_ok=True)
+    makedirs.assert_any_call("/out/differential_analysis", exist_ok=True)
     deps.DifferentialAnalysis.assert_called_once_with(
         wf.mdata,
         wf.model,
@@ -125,7 +125,7 @@ def test_deg_pairwise_mode(deps, to_csv_calls):
     }
     assert len(to_csv_calls) == 1
     _, path, kwargs = to_csv_calls[0]
-    assert path == "/out/differential_analysis/rna_comp_cluster_comp_a_b.tsv"
+    assert path == "/out/differential_analysis/safe-comp/safe-rna/cluster_comp_a_b.tsv"
     assert kwargs == {"sep": "\t"}
 
 
@@ -170,7 +170,7 @@ def test_deg_single_pair_mode(deps, to_csv_calls):
         ("RNA", "comp", "cluster_comp"): {"a/c": table}
     }
     assert [p for _, p, _ in to_csv_calls] == [
-        "/out/differential_analysis/rna_comp_cluster_comp_a_c.tsv"
+        "/out/differential_analysis/safe-comp/safe-rna/cluster_comp_a_c.tsv"
     ]
 
 
@@ -227,9 +227,9 @@ def test_deg_results_accumulate_and_all_are_written(deps, to_csv_calls):
     wf.perform_differential_analysis()
 
     assert sorted(p for _, p, _ in to_csv_calls) == [
-        "/out/differential_analysis/rna_comp_cluster_comp_a_b.tsv",
-        "/out/differential_analysis/rna_comp_cluster_comp_a_c.tsv",
-        "/out/differential_analysis/rna_comp_cluster_comp_b_c.tsv",
+        "/out/differential_analysis/safe-comp/safe-rna/cluster_comp_a_b.tsv",
+        "/out/differential_analysis/safe-comp/safe-rna/cluster_comp_a_c.tsv",
+        "/out/differential_analysis/safe-comp/safe-rna/cluster_comp_b_c.tsv",
     ]
 
 
@@ -339,9 +339,7 @@ def test_hdeg_constructs_analysis(deps, makedirs):
     wf = hdeg_workflow([hdeg_cfg()])
     wf.perform_hierarchical_differential_analysis()
 
-    makedirs.assert_called_once_with(
-        "/out/hierarchical_differential_analysis", exist_ok=True
-    )
+    makedirs.assert_any_call("/out/hierarchical_differential_analysis", exist_ok=True)
     deps.HierarchicalDifferentialAnalysis.assert_called_once_with(
         wf.mdata,
         wf.model,
@@ -380,8 +378,8 @@ def test_hdeg_single_pair_mode(deps, to_csv_calls):
     assert len(to_csv_calls) == 1
     written, path, kwargs = to_csv_calls[0]
     assert path == (
-        "/out/hierarchical_differential_analysis/"
-        "rna_from_child_comp_substitute_p1_p2_cluster_001_to_t_nk.tsv"
+        "/out/hierarchical_differential_analysis/safe-child comp/safe-rna/"
+        "substitute_p1_p2_cluster_001_to_t_nk.tsv"
     )
     assert kwargs == {"sep": "\t"}
     pd.testing.assert_frame_equal(written, table)
@@ -408,9 +406,7 @@ def test_hdeg_pairwise_mode(deps, to_csv_calls):
         significance_threshold=4.0,
     )
     analysis.between_groups.assert_not_called()
-    prefix = (
-        "/out/hierarchical_differential_analysis/rna_from_child_comp_substitute_all_"
-    )
+    prefix = "/out/hierarchical_differential_analysis/safe-child comp/safe-rna/substitute_all_"
     assert [p for _, p, _ in to_csv_calls] == [
         prefix + "cluster_001_to_cluster_002.tsv",
         prefix + "cluster_002_to_cluster_001.tsv",

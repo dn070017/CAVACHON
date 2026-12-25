@@ -74,8 +74,7 @@ def attr_workflow(configs, cluster=("x", "x", "y", "y", "z", "z")):
 
 @pytest.fixture
 def tables(deps):
-    """Configure find_deg_tables / _output_name; returns setter."""
-    deps.EnrichmentAnalysis._output_name.side_effect = lambda root, f: f"out-{f.stem}"
+    """Configure find_deg_tables; returns setter."""
 
     def set_tables(items):
         deps.EnrichmentAnalysis.find_deg_tables.side_effect = lambda *a, **k: iter(
@@ -188,12 +187,10 @@ def test_attribution_writes_table_and_radviz(
     deps._safe_filename.assert_any_call("comp")
     deps._safe_filename.assert_any_call("RNA")
     makedirs.assert_called_once_with(ATTR_ROOT, exist_ok=True)
-    deps.EnrichmentAnalysis._output_name.assert_called_once_with(
-        Path("/out/differential_analysis"), path
-    )
+    deps._safe_filename.assert_any_call("t1")
     assert len(to_csv_calls) == 1
     written, out_path, kwargs = to_csv_calls[0]
-    assert out_path == f"{ATTR_ROOT}/out-t1.tsv"
+    assert out_path == f"{ATTR_ROOT}/Safe-t1.tsv"
     assert kwargs == {"sep": "\t"}
     pd.testing.assert_frame_equal(written, attributed)
     deps.InteractiveVisualization.differential_attribution_radviz.assert_called_once_with(

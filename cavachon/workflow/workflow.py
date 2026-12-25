@@ -496,6 +496,18 @@ class Workflow:
                 show=False,
             )
 
+    @staticmethod
+    def analysis_outdir(output_root: str, component: str, modality: str) -> str:
+        """Create and return ``<output_root>/<component>/<modality>``, the
+        folder of the outputs of one component and modality."""
+        outdir = os.path.join(
+            output_root,
+            _safe_filename(component).lower(),
+            _safe_filename(modality).lower(),
+        )
+        os.makedirs(outdir, exist_ok=True)
+        return outdir
+
     def perform_differential_analysis(self) -> None:
         """Perform differential analysis across clusters"""
         if not self.config.analysis.differential_analysis:
@@ -573,11 +585,16 @@ class Workflow:
                     results
                 )
 
+        # <outdir>/differential_analysis/<component>/<modality>/
+        # <use_cluster>_<A>_<B>.tsv
         for target, result in self.differential_analysis_results.items():
+            modality_name, component, use_cluster = target
+            target_outdir = self.analysis_outdir(outdir, component, modality_name)
             for cluster, degs in result.items():
                 cluster = cluster.lower().replace("/", "_").replace(" ", "_")
+                use_cluster_label = use_cluster.lower().replace(" ", "_")
                 degs.to_csv(
-                    f"{outdir}/{'_'.join(target).lower().replace(' ', '_')}_{cluster}.tsv",
+                    f"{target_outdir}/{use_cluster_label}_{cluster}.tsv",
                     sep="\t",
                 )
 
@@ -599,7 +616,12 @@ class Workflow:
             self.distribution_names,
             self.dataloader.batch_effect_encoders,
         )
+        # <outdir>/hierarchical_differential_analysis/<component>/<modality>/
+        # substitute_<donor components>_<donor>_to_<recipient>.tsv
         for analysis_config in self.config.analysis.hierarchical_differential_analysis:
+            target_outdir = self.analysis_outdir(
+                outdir, analysis_config.component, analysis_config.modality
+            )
             donor_components = analysis_config.donor_components
             donor_components_str = (
                 "_".join(donor_components) if donor_components else "all"
@@ -621,16 +643,13 @@ class Workflow:
                     significance_threshold=analysis_config.significance_threshold,
                 )
                 target: Tuple[str, ...] = (
-                    analysis_config.modality,
-                    "from",
-                    analysis_config.component,
                     "substitute",
                     donor_components_str,
                     analysis_config.donor_group,
                     "to",
                     analysis_config.recipient_group,
                 )
-                filename = f"{outdir}/{'_'.join(target).lower().replace(' ', '_').replace('/', '_')}.tsv"
+                filename = f"{target_outdir}/{'_'.join(target).lower().replace(' ', '_').replace('/', '_')}.tsv"
                 result.to_csv(filename, sep="\t")
             else:
                 # Pairwise mode: all cluster combinations (like DEG)
@@ -646,13 +665,7 @@ class Workflow:
                     sort_output=analysis_config.sort_output,
                     significance_threshold=analysis_config.significance_threshold,
                 )
-                target = (
-                    analysis_config.modality,
-                    "from",
-                    analysis_config.component,
-                    "substitute",
-                    donor_components_str,
-                )
+                target = ("substitute", donor_components_str)
                 for pair_key, result in results.items():
                     pair = (
                         pair_key.replace("->", "_to_")
@@ -660,7 +673,7 @@ class Workflow:
                         .replace(" ", "_")
                         .lower()
                     )
-                    filename = f"{outdir}/{'_'.join(target).lower().replace(' ', '_')}_{pair}.tsv"
+                    filename = f"{target_outdir}/{'_'.join(target).lower().replace(' ', '_')}_{pair}.tsv"
                     result.to_csv(filename, sep="\t")
 
         return
@@ -788,15 +801,10 @@ class Workflow:
                 if attributed is None or len(attributed) == 0:
                     continue
 
-                outdir = os.path.join(
-                    output_root,
-                    _safe_filename(component).lower(),
-                    _safe_filename(modality_name).lower(),
-                )
-                os.makedirs(outdir, exist_ok=True)
-                output_name = EnrichmentAnalysis._output_name(
-                    Path(source_path), filename
-                )
+                outdir = self.analysis_outdir(output_root, component, modality_name)
+                # the folder names the component and modality, and the
+                # name of the table the comparison
+                output_name = _safe_filename(Path(filename).stem)
                 attributed.to_csv(
                     os.path.join(outdir, f"{output_name}.tsv"),
                     sep="\t",
@@ -854,8 +862,8 @@ class Workflow:
         """Create visualization of conditional attribution score, and
         write the values of the per-dimension heatmap as a csv table
         (latent dimensions x clusters) next to it."""
-        outdir = os.path.join(self.config.io.outdir, "attribution_analysis")
-        os.makedirs(outdir, exist_ok=True)
+        output_root = os.path.join(self.config.io.outdir, "attribution_analysis")
+        os.makedirs(output_root, exist_ok=True)
         batch_size = self.config.dataset.batch_size
 
         targets = list()
@@ -869,12 +877,17 @@ class Workflow:
         # to avoid dictionary changed during iteration
         for target in targets:
             modality_name, component, with_respect_to, use_cluster = target
+            # <outdir>/attribution_analysis/<component>/<modality>/
+            outdir = self.analysis_outdir(output_root, component, modality_name)
             for wrt in with_respect_to:
                 title = f"{modality_name} {component} attribution wrt {wrt} colored by {use_cluster}"
-                file_label = f"{title}.html".lower().replace(" ", "_")
+                file_label = f"attribution wrt {wrt} colored by {use_cluster}.html".lower().replace(
+                    " ", "_"
+                )
                 per_dim_title = f"{modality_name} {component} attribution wrt {wrt} per dimension by {use_cluster}"
-                per_dim_file_label = f"{per_dim_title}.html".lower().replace(" ", "_")
-                per_dim_table_label = f"{per_dim_title}.csv".lower().replace(" ", "_")
+                per_dim_label = f"attribution wrt {wrt} per dimension by {use_cluster}"
+                per_dim_file_label = f"{per_dim_label}.html".lower().replace(" ", "_")
+                per_dim_table_label = f"{per_dim_label}.csv".lower().replace(" ", "_")
                 assert self.dataloader is not None
                 mdata = AnnDataUtils.merge_mdata_on_obs_annotation(
                     self.mdata, use_cluster, self.batch_effect_colnames
