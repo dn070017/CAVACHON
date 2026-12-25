@@ -1106,6 +1106,7 @@ class InteractiveVisualization:
         filename: Optional[str] = None,
         title: str = "Ring Plot for Prerank Enrichment Analysis",
         show: bool = True,
+        include_plotlyjs: Union[bool, str] = True,
     ) -> plotly.graph_objs._figure.Figure:
         """Create interactive visualization for volcano plot for
         differential analysis.
@@ -1134,6 +1135,12 @@ class InteractiveVisualization:
             display the figure with fig.show(). Set to False in batch
             runs that only save to `filename`, so no browser is opened.
             Defaults to True.
+
+        include_plotlyjs: Union[bool, str], optional
+            how an html `filename` gets plotly.js (``write_html``): True
+            embeds the whole library (about 5 MB per file); a path
+            ending in ``.js`` loads it from there instead (relative to
+            the html file). Defaults to True.
 
         Returns
         -------
@@ -1187,7 +1194,7 @@ class InteractiveVisualization:
 
         if filename:
             if filename.endswith("html"):
-                fig.write_html(filename)
+                fig.write_html(filename, include_plotlyjs=include_plotlyjs)
             else:
                 fig.write_image(filename)
 
@@ -1199,6 +1206,7 @@ class InteractiveVisualization:
         term: str,
         filename: Optional[str] = None,
         show: bool = True,
+        include_plotlyjs: Union[bool, str] = True,
     ) -> plotly.graph_objs._figure.Figure:
         """Create interactive visualization for enrichment score for
         the provided term.
@@ -1219,6 +1227,12 @@ class InteractiveVisualization:
             display the figure with fig.show(). Set to False in batch
             runs that only save to `filename`, so no browser is opened.
             Defaults to True.
+
+        include_plotlyjs: Union[bool, str], optional
+            how an html `filename` gets plotly.js (``write_html``): True
+            embeds the whole library (about 5 MB per file); a path
+            ending in ``.js`` loads it from there instead (relative to
+            the html file). Defaults to True.
 
         Returns
         -------
@@ -1403,7 +1417,7 @@ class InteractiveVisualization:
 
         if filename:
             if filename.endswith("html"):
-                fig.write_html(filename)
+                fig.write_html(filename, include_plotlyjs=include_plotlyjs)
             else:
                 fig.write_image(filename)
 

@@ -1,11 +1,16 @@
+from concurrent.futures import ProcessPoolExecutor, as_completed
+import multiprocessing
+import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import warnings
-from typing import Dict, Iterator, List, Mapping, Optional, Union, cast
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Union, cast
 
 import gseapy
 import pandas as pd
+import plotly.offline
 from gseapy.gsea import Prerank
 from plotly.graph_objs._figure import Figure
 
@@ -33,6 +38,9 @@ class EnrichmentAnalysis:
 
     """
 
+    # plotly.js shared by the html files of a directory run
+    PLOTLY_JS_FILENAME = "plotly.min.js"
+
     # pathways selected for output and plots
     TERM_METRIC = "FDR q-val"
     TERM_THRESHOLD = 0.05
@@ -57,6 +65,7 @@ class EnrichmentAnalysis:
         """
         self.gene_sets = gene_sets
         self.organism = organism
+        self.library: Optional[Mapping[str, List[str]]] = None
 
     @staticmethod
     def get_library(
@@ -82,6 +91,22 @@ class EnrichmentAnalysis:
         if organism is None:
             return gseapy.get_library(name=name)
         return gseapy.get_library(name=name, organism=organism)
+
+    def resolve_gene_sets(self) -> Mapping[str, List[str]]:
+        """The gene sets as a mapping: ``gene_sets`` itself, or the
+        Enrichr library it names, retrieved on the first call and cached
+        for the instance (so a directory of tables downloads it once).
+
+        Returns
+        -------
+        Mapping
+            Mapping from gene-set names to gene collections.
+        """
+        if not isinstance(self.gene_sets, str):
+            return self.gene_sets
+        if self.library is None:
+            self.library = self.get_library(name=self.gene_sets, organism=self.organism)
+        return self.library
 
     def _run_prerank(
         self,
@@ -128,6 +153,7 @@ class EnrichmentAnalysis:
         prerank_result: Prerank,
         outdir: Union[str, Path],
         terms: Optional[List[str]] = None,
+        assets_dir: Optional[PathLike] = None,
     ) -> Dict[str, Figure]:
         """Create and save interactive enrichment visualizations.
 
@@ -148,6 +174,11 @@ class EnrichmentAnalysis:
             Terms for which enrichment-score plots are created. If None,
             all terms with ``FDR q-val < 0.05`` are used.
 
+        assets_dir: Union[str, Path], optional
+            Directory holding the plotly.js the html files load (written
+            there if missing, see :meth:`write_plotly_js`). None embeds
+            plotly.js in every file. Defaults to None.
+
         Returns
         -------
         Dict[str, Figure]
@@ -155,6 +186,11 @@ class EnrichmentAnalysis:
         """
         outdir = Path(outdir)
         outdir.mkdir(parents=True, exist_ok=True)
+        include_plotlyjs: Union[bool, str] = True
+        if assets_dir is not None:
+            plotly_js = self.write_plotly_js(assets_dir)
+            # relative, so the outputs can be moved together
+            include_plotlyjs = Path(os.path.relpath(plotly_js, outdir)).as_posix()
 
         figures = {
             "ringplot": InteractiveVisualization.prerank_ringplot(
@@ -163,6 +199,7 @@ class EnrichmentAnalysis:
                 threshold=self.TERM_THRESHOLD,
                 filename=str(outdir / "enrichment_ringplot.html"),
                 show=False,
+                include_plotlyjs=include_plotlyjs,
             )
         }
 
@@ -194,22 +231,56 @@ class EnrichmentAnalysis:
                         outdir / f"enrichment_score_{_safe_filename(term)}.html"
                     ),
                     show=False,
+                    include_plotlyjs=include_plotlyjs,
                 )
             )
 
         return figures
+
+    @classmethod
+    def write_plotly_js(cls, assets_dir: PathLike) -> Path:
+        """Write plotly.js (the version this plotly embeds) to
+        ``assets_dir`` once, for the html files to load instead of each
+        embedding it.
+
+        Written to a temporary file and renamed, so a file that exists
+        is complete even with workers writing at once.
+
+        Parameters
+        ----------
+        assets_dir: Union[str, Path]
+            Directory to write ``plotly.min.js`` to.
+
+        Returns
+        -------
+        Path
+            Path of ``plotly.min.js``.
+        """
+        assets_path = Path(assets_dir)
+        plotly_js = assets_path / cls.PLOTLY_JS_FILENAME
+        if plotly_js.exists():
+            return plotly_js
+        assets_path.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            "w", dir=assets_path, suffix=".tmp", delete=False, encoding="utf-8"
+        ) as handle:
+            handle.write(plotly.offline.get_plotlyjs())
+        os.replace(handle.name, plotly_js)
+        return plotly_js
 
     def visualize(
         self,
         prerank_result: Prerank,
         outdir: Union[str, Path],
         terms: Optional[List[str]] = None,
+        assets_dir: Optional[PathLike] = None,
     ) -> Dict[str, Figure]:
         """Create visualizations for a completed enrichment analysis."""
         return self._visualize(
             prerank_result=prerank_result,
             outdir=outdir,
             terms=terms,
+            assets_dir=assets_dir,
         )
 
     @classmethod
@@ -243,6 +314,7 @@ class EnrichmentAnalysis:
         outdir: Union[str, Path],
         terms: Optional[List[str]] = None,
         min_num_degs: int = 0,
+        assets_dir: Optional[PathLike] = None,
         **kwargs,
     ) -> Optional[Prerank]:
         """Run enrichment analysis and create its visualizations.
@@ -272,6 +344,11 @@ class EnrichmentAnalysis:
             either direction) required to run the analysis; tables
             with fewer, or without the column, are skipped. 0 runs every
             table. Defaults to 0.
+
+        assets_dir: Union[str, Path], optional
+            Directory holding the plotly.js the html files load (see
+            :meth:`write_plotly_js`). None embeds plotly.js in every
+            file. Defaults to None.
 
         **kwargs
             Additional keyword arguments passed to ``gseapy.prerank``.
@@ -322,9 +399,7 @@ class EnrichmentAnalysis:
                 RuntimeWarning,
             )
 
-        gene_sets = self.gene_sets
-        if isinstance(gene_sets, str):
-            gene_sets = self.get_library(name=gene_sets, organism=self.organism)
+        gene_sets = self.resolve_gene_sets()
 
         output_path = Path(outdir)
         with tempfile.TemporaryDirectory(prefix="enrichment-analysis-") as staging_dir:
@@ -358,6 +433,7 @@ class EnrichmentAnalysis:
             prerank_result=result,
             outdir=output_path,
             terms=terms,
+            assets_dir=assets_dir,
         )
         return result
 
@@ -433,6 +509,8 @@ class EnrichmentAnalysis:
         recursive: bool = True,
         terms: Optional[List[str]] = None,
         min_num_degs: int = 0,
+        n_jobs: int = 1,
+        assets_dir: Optional[PathLike] = None,
         **kwargs,
     ) -> Dict[Path, Optional[Prerank]]:
         """Run enrichment for every usable DEG/HDEG table in a directory.
@@ -440,7 +518,29 @@ class EnrichmentAnalysis:
         Each source table is passed to :meth:`run` and receives its own
         output subdirectory. Files without usable ranking statistics are
         skipped, allowing unrelated reports to share the input directory.
+
+        With ``n_jobs > 1`` the tables run in that many worker processes
+        (see :meth:`run_in_worker`). The library is retrieved once,
+        before the workers start. The workers only write the outputs:
+        the prerank results hold the running enrichment score of every
+        term, so they are not sent back and every value of the returned
+        mapping is None. Unless ``threads`` is given, the prerank of each
+        worker uses its share of the CPU cores (``os.cpu_count() //
+        n_workers``, at least 1).
+
+        Parameters
+        ----------
+        n_jobs: int, optional
+            number of worker processes. 1 runs the tables in this
+            process and returns their results. Defaults to 1.
+
+        assets_dir: Union[str, Path], optional
+            Directory to write plotly.js to once; every html file loads
+            it from there by a relative path, instead of embedding it
+            (about 5 MB per file). Defaults to ``outdir / "assets"``.
         """
+        if n_jobs < 1:
+            raise ValueError(f"n_jobs should be a positive integer, got {n_jobs}")
         input_path = Path(input_dir)
         output_path = (
             Path(outdir) if outdir is not None else input_path / "enrichment_analysis"
@@ -455,19 +555,95 @@ class EnrichmentAnalysis:
             raise ValueError(message)
 
         output_path.mkdir(parents=True, exist_ok=True)
+        assets_path = (
+            Path(assets_dir) if assets_dir is not None else output_path / "assets"
+        )
+        # before the workers start, so they find it written
+        self.write_plotly_js(assets_path)
         results: Dict[Path, Optional[Prerank]] = {}
-        for filename, table in tables:
-            table_output = output_path / self._output_name(input_path, filename)
-            results[filename] = self.run(
-                deg_table=table,
-                column=column,
-                outdir=table_output,
-                terms=terms,
-                min_num_degs=min_num_degs,
-                **kwargs,
-            )
+        if n_jobs == 1:
+            for filename, table in tables:
+                table_output = output_path / self._output_name(input_path, filename)
+                results[filename] = self.run(
+                    deg_table=table,
+                    column=column,
+                    outdir=table_output,
+                    terms=terms,
+                    min_num_degs=min_num_degs,
+                    assets_dir=assets_path,
+                    **kwargs,
+                )
+            return results
 
-        return results
+        gene_sets = self.resolve_gene_sets()
+        n_workers = min(n_jobs, len(tables))
+        # share the cores between the workers' prerank threads
+        kwargs.setdefault("threads", max(1, (os.cpu_count() or 1) // n_workers))
+        with ProcessPoolExecutor(
+            max_workers=n_workers,
+            # fork would copy a parent that runs TensorFlow threads
+            mp_context=multiprocessing.get_context("spawn"),
+        ) as executor:
+            # the pool starts its workers in submit(), so they all start
+            # in the worker environment
+            with self.worker_environment():
+                futures = {
+                    executor.submit(
+                        EnrichmentAnalysis.run_in_worker,
+                        gene_sets=gene_sets,
+                        deg_table=table,
+                        column=column,
+                        outdir=output_path / self._output_name(input_path, filename),
+                        terms=terms,
+                        min_num_degs=min_num_degs,
+                        assets_dir=assets_path,
+                        prerank_kwargs=kwargs,
+                    ): filename
+                    for filename, table in tables
+                }
+            for future in as_completed(futures):
+                # re-raises the error of a failed table
+                future.result()
+                results[futures[future]] = None
+        return {filename: results[filename] for filename, _ in tables}
+
+    @staticmethod
+    def run_in_worker(
+        gene_sets: Mapping[str, List[str]],
+        deg_table: pd.DataFrame,
+        column: str,
+        outdir: Path,
+        terms: Optional[List[str]],
+        min_num_degs: int,
+        assets_dir: Optional[PathLike],
+        prerank_kwargs: Mapping[str, Any],
+    ) -> None:
+        """Run :meth:`run` on one table in a worker process of
+        :meth:`run_directory`, writing its outputs only."""
+        EnrichmentAnalysis(gene_sets=gene_sets).run(
+            deg_table=deg_table,
+            column=column,
+            outdir=outdir,
+            terms=terms,
+            min_num_degs=min_num_degs,
+            assets_dir=assets_dir,
+            **prerank_kwargs,
+        )
+
+    @staticmethod
+    def worker_environment() -> "_WorkerEnvironment":
+        """Environment the spawned workers start in: no GPUs (they import
+        TensorFlow with this module but never use it, and must not take
+        GPU memory from the parent), one BLAS / OpenMP thread each (the
+        workers already run side by side) unless set, and without the
+        caller's main script.
+
+        A spawned worker runs the main script again (as ``__mp_main__``)
+        before its task. A script without an ``if __name__ ==
+        "__main__":`` guard would then run its whole workflow again in
+        every worker, writing the same outputs at once. The workers only
+        need this module, so the main script is hidden from them."""
+        return _WorkerEnvironment()
 
 
 def _safe_filename(value: str) -> str:
@@ -479,3 +655,47 @@ def _safe_filename(value: str) -> str:
     while "__" in filename:
         filename = filename.replace("__", "_")
     return filename
+
+
+class _WorkerEnvironment:
+    """Set what worker processes start with while active (processes
+    started inside inherit it) and restore it on exit: no GPUs, one BLAS
+    / OpenMP thread unless the variable is already set, and no main
+    script to run again (``__main__.__spec__`` and ``__file__`` hidden,
+    which multiprocessing reads when it starts a spawned process)."""
+
+    VARIABLES = {"CUDA_VISIBLE_DEVICES": "-1"}
+    DEFAULTS = {
+        "OMP_NUM_THREADS": "1",
+        "OPENBLAS_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+    }
+
+    def __enter__(self) -> "_WorkerEnvironment":
+        self.previous = {
+            name: os.environ.get(name) for name in {**self.VARIABLES, **self.DEFAULTS}
+        }
+        os.environ.update(self.VARIABLES)
+        for name, value in self.DEFAULTS.items():
+            os.environ.setdefault(name, value)
+
+        # every module has __spec__; __file__ is missing in a REPL
+        self.main_module: Any = sys.modules.get("__main__")
+        self.main_spec = getattr(self.main_module, "__spec__", None)
+        self.main_file = getattr(self.main_module, "__file__", None)
+        if self.main_module is not None:
+            self.main_module.__spec__ = None
+            if self.main_file is not None:
+                del self.main_module.__file__
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        for name, value in self.previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        if self.main_module is not None:
+            self.main_module.__spec__ = self.main_spec
+            if self.main_file is not None:
+                self.main_module.__file__ = self.main_file

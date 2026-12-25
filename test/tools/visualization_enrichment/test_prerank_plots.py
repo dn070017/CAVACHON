@@ -94,6 +94,14 @@ class TestRingplot:
         assert len(figure_io.write_html.calls) == 1
         assert len(figure_io.show.calls) == 0
 
+    @pytest.mark.parametrize("include", [True, "../assets/plotly.min.js"])
+    def test_include_plotlyjs_is_forwarded(self, figure_io, include):
+        kwargs = {} if include is True else {"include_plotlyjs": include}
+        InteractiveVisualization.prerank_ringplot(
+            make_prerank_result(), filename="r.html", show=False, **kwargs
+        )
+        assert figure_io.write_html.calls[0][2] == {"include_plotlyjs": include}
+
 
 GENES = ["g0", "g1", "g2", "g3", "g4"]
 
@@ -187,3 +195,11 @@ class TestEnrichmentScore:
         )
         assert len(figure_io.write_html.calls) == 1
         assert len(figure_io.show.calls) == 0
+
+    @pytest.mark.parametrize("include", [True, "../assets/plotly.min.js"])
+    def test_include_plotlyjs_is_forwarded(self, es_result, figure_io, include):
+        kwargs = {} if include is True else {"include_plotlyjs": include}
+        InteractiveVisualization.prerank_enrichment_score(
+            es_result, "T1", filename="e.html", show=False, **kwargs
+        )
+        assert figure_io.write_html.calls[0][2] == {"include_plotlyjs": include}

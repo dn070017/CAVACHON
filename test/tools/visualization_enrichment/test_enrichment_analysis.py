@@ -22,6 +22,22 @@ from test.tools.visualization_enrichment.conftest import (
 
 LIBRARY = {"SET_A": ["g1", "g2"], "SET_B": ["g3"]}
 
+# the real one, before the autouse fixture below replaces it
+WRITE_PLOTLY_JS = EnrichmentAnalysis.write_plotly_js
+
+
+@pytest.fixture(autouse=True)
+def plotly_js(monkeypatch):
+    """write_plotly_js records the assets directories instead of writing."""
+    calls = []
+
+    def write(cls, assets_dir):
+        calls.append(Path(assets_dir))
+        return Path(assets_dir) / "plotly.min.js"
+
+    monkeypatch.setattr(EnrichmentAnalysis, "write_plotly_js", classmethod(write))
+    return calls
+
 
 def mkdir_paths(fs):
     return [c[0] for c in fs.mkdir.calls]
@@ -102,10 +118,21 @@ class TestVisualize:
             threshold=0.05,
             filename="/viz/enrichment_ringplot.html",
             show=False,
+            include_plotlyjs=True,
         )
         assert [c.kwargs for c in iv.prerank_enrichment_score.call_args_list] == [
-            {"term": "T1", "filename": "/viz/enrichment_score_T1.html", "show": False},
-            {"term": "T2", "filename": "/viz/enrichment_score_T2.html", "show": False},
+            {
+                "term": "T1",
+                "filename": "/viz/enrichment_score_T1.html",
+                "show": False,
+                "include_plotlyjs": True,
+            },
+            {
+                "term": "T2",
+                "filename": "/viz/enrichment_score_T2.html",
+                "show": False,
+                "include_plotlyjs": True,
+            },
         ]
         assert figures == {
             "ringplot": "RINGPLOT",
@@ -139,6 +166,7 @@ class TestVisualize:
             term="A/B c",
             filename="/viz/enrichment_score_A_B_c.html",
             show=False,
+            include_plotlyjs=True,
         )
         assert list(figures) == ["ringplot", "enrichment_score:A/B c"]
 
@@ -147,6 +175,18 @@ class TestVisualize:
         result = make_prerank_result(res2d=res2d, results={"X": {}, "Y": {}})
         figures = EnrichmentAnalysis().visualize(result, "/viz")
         assert list(figures) == ["ringplot", "enrichment_score:X"]
+
+    def test_assets_dir_gives_a_relative_plotly_js(self, ea_deps, plotly_js):
+        result = make_prerank_result()
+        EnrichmentAnalysis().visualize(
+            result, "/root/lib/table", assets_dir="/root/assets"
+        )
+        assert plotly_js == [Path("/root/assets")]
+        iv = ea_deps.InteractiveVisualization
+        src = "../../assets/plotly.min.js"
+        assert iv.prerank_ringplot.call_args.kwargs["include_plotlyjs"] == src
+        for call in iv.prerank_enrichment_score.call_args_list:
+            assert call.kwargs["include_plotlyjs"] == src
 
     def test_unknown_term_raises(self):
         result = make_prerank_result()
@@ -237,6 +277,14 @@ class TestRun:
         )
         assert iv.prerank_enrichment_score.call_count == 2
 
+    def test_library_is_downloaded_once_per_instance(self, degs, ea_deps, prerank):
+        analysis = EnrichmentAnalysis(gene_sets="LIB", organism="Human")
+        analysis.run(degs, "K(A>B|Z)", "/out1")
+        analysis.run(degs, "K(A>B|Z)", "/out2")
+        ea_deps.gseapy.get_library.assert_called_once_with(name="LIB", organism="Human")
+        for call in ea_deps.gseapy.prerank.call_args_list:
+            assert call.kwargs["gene_sets"] is LIBRARY
+
     def test_mapping_gene_sets_skip_library_download(self, degs, ea_deps, prerank):
         EnrichmentAnalysis(gene_sets=LIBRARY).run(degs, "K(A>B|Z)", "/out")
         ea_deps.gseapy.get_library.assert_not_called()
@@ -268,7 +316,11 @@ class TestRun:
     def test_terms_forwarded(self, degs, ea_deps, prerank):
         EnrichmentAnalysis().run(degs, "K(A>B|Z)", "/out", terms=["T3"])
         ea_deps.InteractiveVisualization.prerank_enrichment_score.assert_called_once_with(
-            prerank, term="T3", filename="/out/enrichment_score_T3.html", show=False
+            prerank,
+            term="T3",
+            filename="/out/enrichment_score_T3.html",
+            show=False,
+            include_plotlyjs=True,
         )
 
     def test_full_ranking_passed_to_prerank(self, ea_deps, prerank):
@@ -406,7 +458,7 @@ class TestFindDegTables:
 
 
 class TestRunDirectory:
-    def test_runs_each_table(self, fake_dir, fs, monkeypatch):
+    def test_runs_each_table(self, fake_dir, fs, monkeypatch, plotly_js):
         analysis = EnrichmentAnalysis()
         run = mock.MagicMock(side_effect=["R1", None])
         monkeypatch.setattr(analysis, "run", run)
@@ -414,6 +466,10 @@ class TestRunDirectory:
         out = analysis.run_directory("/in", terms=["T"], min_num_degs=2, seed=3)
 
         assert out == {Path("/in/a.tsv"): "R1", Path("/in/sub/c.txt"): None}
+        # plotly.js written once, under the output directory by default
+        assert plotly_js == [Path("/in/enrichment_analysis/assets")]
+        for call in run.call_args_list:
+            assert call.kwargs["assets_dir"] == Path("/in/enrichment_analysis/assets")
         assert mkdir_paths(fs) == [Path("/in/enrichment_analysis")]
         outdirs = [c.kwargs["outdir"] for c in run.call_args_list]
         assert outdirs == [
@@ -431,12 +487,16 @@ class TestRunDirectory:
             kwargs["deg_table"], pd.DataFrame({"K(A>B|Z)": [1.0]}, index=["g"])
         )
 
-    def test_explicit_outdir(self, fake_dir, fs, monkeypatch):
+    def test_explicit_outdir(self, fake_dir, fs, monkeypatch, plotly_js):
         analysis = EnrichmentAnalysis()
         run = mock.MagicMock()
         monkeypatch.setattr(analysis, "run", run)
-        analysis.run_directory("/in", outdir="/res", recursive=False)
+        analysis.run_directory(
+            "/in", outdir="/res", recursive=False, assets_dir="/shared/assets"
+        )
         assert mkdir_paths(fs) == [Path("/res")]
+        assert plotly_js == [Path("/shared/assets")]
+        assert run.call_args.kwargs["assets_dir"] == Path("/shared/assets")
         assert [c.kwargs["outdir"] for c in run.call_args_list] == [Path("/res/a")]
 
     def test_no_tables_raises(self, fake_dir, fs, monkeypatch):
@@ -449,3 +509,206 @@ class TestRunDirectory:
             analysis.run_directory("/in", column="zz")
         run.assert_not_called()
         assert fs.mkdir.calls == []
+
+
+class FakeExecutor:
+    """Runs submitted calls at once; records the pool arguments and, at
+    the first submit (where the real pool starts its workers), the
+    environment the workers would start in."""
+
+    instances: list = []
+
+    def __init__(self, max_workers, mp_context):
+        self.max_workers = max_workers
+        self.mp_context = mp_context
+        self.submitted: list = []
+        FakeExecutor.instances.append(self)
+
+    def record_worker_environment(self):
+        import os
+        import sys
+
+        main = sys.modules["__main__"]
+        self.cuda_visible_devices = os.environ.get("CUDA_VISIBLE_DEVICES")
+        self.omp_num_threads = os.environ.get("OMP_NUM_THREADS")
+        self.main_spec = main.__spec__
+        self.main_has_file = hasattr(main, "__file__")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
+
+    def submit(self, function, **kwargs):
+        from concurrent.futures import Future
+
+        if not self.submitted:
+            self.record_worker_environment()
+        self.submitted.append((function, kwargs))
+        future: Future = Future()
+        try:
+            future.set_result(function(**kwargs))
+        except Exception as error:  # noqa: BLE001
+            future.set_exception(error)
+        return future
+
+
+@pytest.fixture
+def fake_executor(monkeypatch):
+    FakeExecutor.instances = []
+    monkeypatch.setattr(
+        "cavachon.tools.enrichment_analysis.ProcessPoolExecutor", FakeExecutor
+    )
+    return FakeExecutor
+
+
+class TestRunDirectoryInWorkers:
+    def test_invalid_n_jobs_raises(self, fake_dir, fs):
+        with pytest.raises(ValueError, match="n_jobs should be a positive integer"):
+            EnrichmentAnalysis().run_directory("/in", n_jobs=0)
+
+    def test_tables_run_in_spawned_workers_without_gpus(
+        self, fake_dir, fs, ea_deps, fake_executor, monkeypatch, plotly_js
+    ):
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+        monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
+        monkeypatch.setattr("os.cpu_count", lambda: 16)
+        ea_deps.gseapy.get_library.return_value = LIBRARY
+        run = mock.MagicMock(return_value="R")
+        monkeypatch.setattr(EnrichmentAnalysis, "run", run)
+
+        analysis = EnrichmentAnalysis(gene_sets="LIB", organism="Human")
+        out = analysis.run_directory(
+            "/in", terms=["T"], min_num_degs=2, n_jobs=8, seed=3
+        )
+
+        # the results stay in the workers; the outputs are on disk
+        assert out == {Path("/in/a.tsv"): None, Path("/in/sub/c.txt"): None}
+        (executor,) = fake_executor.instances
+        assert executor.max_workers == 2  # no more workers than tables
+        assert executor.mp_context.get_start_method() == "spawn"
+        assert executor.cuda_visible_devices == "-1"
+        assert executor.omp_num_threads == "1"
+        # restored after the pool
+        import os
+
+        assert os.environ["CUDA_VISIBLE_DEVICES"] == "0"
+        assert "OMP_NUM_THREADS" not in os.environ
+        # the library is downloaded once, in the parent
+        ea_deps.gseapy.get_library.assert_called_once_with(name="LIB", organism="Human")
+        functions = {function for function, _ in executor.submitted}
+        assert functions == {EnrichmentAnalysis.run_in_worker}
+        submitted = [kwargs for _, kwargs in executor.submitted]
+        assert [k["outdir"] for k in submitted] == [
+            Path("/in/enrichment_analysis/a"),
+            Path("/in/enrichment_analysis/sub/c"),
+        ]
+        # written in the parent, before the workers
+        assert plotly_js == [Path("/in/enrichment_analysis/assets")]
+        for kwargs in submitted:
+            assert kwargs["gene_sets"] is LIBRARY
+            assert kwargs["assets_dir"] == Path("/in/enrichment_analysis/assets")
+            assert kwargs["prerank_kwargs"] == {"seed": 3, "threads": 8}
+        assert [c.kwargs["outdir"] for c in run.call_args_list] == [
+            Path("/in/enrichment_analysis/a"),
+            Path("/in/enrichment_analysis/sub/c"),
+        ]
+        kwargs = run.call_args_list[0].kwargs
+        assert (kwargs["column"], kwargs["terms"], kwargs["min_num_degs"]) == (
+            "K(A>B|Z)",
+            ["T"],
+            2,
+        )
+        assert (kwargs["seed"], kwargs["threads"]) == (3, 8)
+        assert kwargs["assets_dir"] == Path("/in/enrichment_analysis/assets")
+
+    def test_explicit_threads_are_kept(self, fake_dir, fs, fake_executor, monkeypatch):
+        monkeypatch.setattr(EnrichmentAnalysis, "run", mock.MagicMock())
+        EnrichmentAnalysis(gene_sets=LIBRARY).run_directory("/in", n_jobs=2, threads=4)
+        for _, kwargs in fake_executor.instances[0].submitted:
+            assert kwargs["prerank_kwargs"]["threads"] == 4
+
+    def test_worker_error_is_raised(self, fake_dir, fs, fake_executor, monkeypatch):
+        monkeypatch.setattr(
+            EnrichmentAnalysis, "run", mock.MagicMock(side_effect=RuntimeError("boom"))
+        )
+        with pytest.raises(RuntimeError, match="boom"):
+            EnrichmentAnalysis(gene_sets=LIBRARY).run_directory("/in", n_jobs=2)
+
+    def test_unset_cuda_visible_devices_is_restored(
+        self, fake_dir, fs, fake_executor, monkeypatch
+    ):
+        import os
+
+        monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+        monkeypatch.setattr(EnrichmentAnalysis, "run", mock.MagicMock())
+        EnrichmentAnalysis(gene_sets=LIBRARY).run_directory("/in", n_jobs=2)
+        assert fake_executor.instances[0].cuda_visible_devices == "-1"
+        assert "CUDA_VISIBLE_DEVICES" not in os.environ
+
+    def test_workers_start_without_the_main_script(
+        self, fake_dir, fs, fake_executor, monkeypatch
+    ):
+        # a spawned worker runs __main__ again when multiprocessing finds
+        # its spec or file: hidden while the workers start, then restored
+        import sys
+        import types
+
+        main = types.ModuleType("__main__")
+        main.__file__ = "/scripts/run_single.py"
+        main.__spec__ = mock.sentinel.spec
+        monkeypatch.setitem(sys.modules, "__main__", main)
+        monkeypatch.setattr(EnrichmentAnalysis, "run", mock.MagicMock())
+        EnrichmentAnalysis(gene_sets=LIBRARY).run_directory("/in", n_jobs=2)
+        (executor,) = fake_executor.instances
+        assert executor.main_spec is None
+        assert executor.main_has_file is False
+        assert main.__file__ == "/scripts/run_single.py"
+        assert main.__spec__ is mock.sentinel.spec
+
+    def test_main_without_file_is_left_without_file(
+        self, fake_dir, fs, fake_executor, monkeypatch
+    ):
+        # an interactive session: __main__ has no __file__
+        import sys
+        import types
+
+        main = types.ModuleType("__main__")
+        monkeypatch.setitem(sys.modules, "__main__", main)
+        monkeypatch.setattr(EnrichmentAnalysis, "run", mock.MagicMock())
+        EnrichmentAnalysis(gene_sets=LIBRARY).run_directory("/in", n_jobs=2)
+        assert not hasattr(main, "__file__")
+        assert main.__spec__ is None
+
+    def test_preset_omp_num_threads_is_kept(
+        self, fake_dir, fs, fake_executor, monkeypatch
+    ):
+        monkeypatch.setenv("OMP_NUM_THREADS", "4")
+        monkeypatch.setattr(EnrichmentAnalysis, "run", mock.MagicMock())
+        EnrichmentAnalysis(gene_sets=LIBRARY).run_directory("/in", n_jobs=2)
+        assert fake_executor.instances[0].omp_num_threads == "4"
+
+
+class TestWritePlotlyJs:
+    def test_writes_plotly_js_once(self, monkeypatch):
+        # a real directory: Path.mkdir is blocked here (and with it tmp_path)
+        import shutil
+        import tempfile
+
+        import plotly.offline
+
+        get = mock.MagicMock(return_value="/* plotly */")
+        monkeypatch.setattr(plotly.offline, "get_plotlyjs", get)
+        assets = Path(tempfile.mkdtemp())
+        try:
+            path = WRITE_PLOTLY_JS.__func__(EnrichmentAnalysis, assets)
+            assert path == assets / "plotly.min.js"
+            assert path.read_text() == "/* plotly */"
+            # already there: not written again
+            assert WRITE_PLOTLY_JS.__func__(EnrichmentAnalysis, assets) == path
+            get.assert_called_once()
+            # no temporary files left behind
+            assert [p.name for p in assets.iterdir()] == ["plotly.min.js"]
+        finally:
+            shutil.rmtree(assets)

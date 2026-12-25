@@ -221,9 +221,10 @@ def test_enrichment_defaults():
     for removed in ("metric", "threshold", "threshold_operator"):
         assert removed not in AnalysisEnrichmentConfig.model_fields
     assert (e.permutation_num, e.min_size, e.max_size) == (1000, 15, 500)
+    assert e.n_jobs == 1
 
 
-@pytest.mark.parametrize("field", ["permutation_num", "min_size", "max_size"])
+@pytest.mark.parametrize("field", ["permutation_num", "min_size", "max_size", "n_jobs"])
 def test_enrichment_positive_ints(field):
     with pytest.raises(ValidationError, match="positive integer"):
         AnalysisEnrichmentConfig(analysis_type="deg", **{field: 0})

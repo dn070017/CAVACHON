@@ -120,8 +120,8 @@ def _fake_filter(data, threshold, operator, use_absolute=False):
 def ea_deps(monkeypatch):
     iv = mock.MagicMock(name="InteractiveVisualization")
     iv.prerank_ringplot.return_value = "RINGPLOT"
-    iv.prerank_enrichment_score.side_effect = lambda result, term, filename, show: (
-        f"ES:{term}"
+    iv.prerank_enrichment_score.side_effect = (
+        lambda result, term, filename, show, include_plotlyjs: f"ES:{term}"
     )
     dfu = mock.MagicMock(name="DataFrameUtils")
     dfu.filter_by_threshold.side_effect = _fake_filter

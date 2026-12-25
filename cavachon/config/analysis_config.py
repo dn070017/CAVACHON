@@ -190,7 +190,8 @@ class AnalysisEnrichmentConfig(BaseConfigModel):
     Runs ``gseapy.prerank`` on the full ranking in ``column`` of every
     DEG/HDEG table with at least ``min_num_degs`` features the
     differential analysis marked significant (either direction).
-    Pathways with ``FDR q-val < 0.05`` are reported.
+    Pathways with ``FDR q-val < 0.05`` are reported. ``n_jobs`` tables
+    run at once, each in its own process.
 
     """
 
@@ -204,8 +205,9 @@ class AnalysisEnrichmentConfig(BaseConfigModel):
     permutation_num: int = 1000
     min_size: int = 15
     max_size: int = 500
+    n_jobs: int = 1
 
-    @field_validator("permutation_num", "min_size", "max_size")
+    @field_validator("permutation_num", "min_size", "max_size", "n_jobs")
     @classmethod
     def _validate_positive_integer(cls, v: int) -> int:
         if v <= 0:

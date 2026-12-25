@@ -843,6 +843,9 @@ class Workflow:
                 permutation_num=enrichment_config.permutation_num,
                 min_size=enrichment_config.min_size,
                 max_size=enrichment_config.max_size,
+                n_jobs=enrichment_config.n_jobs,
+                # plotly.js once for every gene-set library
+                assets_dir=os.path.join(output_root, "assets"),
             )
 
         return

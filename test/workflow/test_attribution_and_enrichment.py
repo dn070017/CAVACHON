@@ -431,6 +431,7 @@ def enrich_cfg(analysis_type="deg", gene_sets="KEGG_2019_Mouse"):
         permutation_num=50,
         min_size=5,
         max_size=60,
+        n_jobs=4,
     )
 
 
@@ -457,6 +458,8 @@ def test_enrichment_arguments(deps, analysis_type, source):
         permutation_num=50,
         min_size=5,
         max_size=60,
+        n_jobs=4,
+        assets_dir="/out/enrichment_analysis/assets",
     )
 
 
