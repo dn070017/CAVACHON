@@ -4,7 +4,8 @@ DataLoader / ReflectionHandler are fakes (see conftest). DifferentialAnalysis
 is the real base class. The FakeModel has two components ``a`` and ``b``
 with ``z[c] = X`` and a decoder that only reads ``z_hat["a"]`` (unless a
 test says otherwise), so substituting ``a`` changes the output and
-substituting ``b`` does not.
+substituting ``b`` does not. Every cell is encoded once per instance
+(``compute_cell_latents``); the comparisons gather the cached latents.
 """
 
 from unittest.mock import MagicMock
@@ -65,56 +66,6 @@ def test_is_a_differential_analysis():
 # --------------------------------------------------------------------------
 
 
-def test_make_dataloader_default_options_are_empty_mappings():
-    # the None defaults are normalized once, in DifferentialAnalysis.__init__
-    mdata = donor_recipient_mdata()
-    hda = make_hda(mdata)
-    loader = hda._make_dataloader(mdata, 7)
-    assert loader.mdata is mdata
-    assert loader.batch_size == 7
-    assert loader.batch_effect_colnames == {}
-    assert loader.distribution_names == {}
-    assert loader.batch_effect_encoders == {}
-
-
-def test_make_dataloader_forwards_options():
-    mdata = donor_recipient_mdata()
-    enc = {"RNA": {"x": 1}}
-    hda = make_hda(
-        mdata,
-        batch_effect_colnames={"RNA": ["batch"]},
-        distribution_names={"RNA": "D"},
-        batch_effect_encoders=enc,
-    )
-    loader = hda._make_dataloader(mdata, 3)
-    assert loader.batch_effect_colnames == {"RNA": ["batch"]}
-    assert loader.distribution_names == {"RNA": "D"}
-    assert loader.batch_effect_encoders is enc
-
-
-def test_require_dataset():
-    hda = make_hda(donor_recipient_mdata())
-    with pytest.raises(ValueError, match="Failed to create dataset"):
-        hda._require_dataset(MagicMock(dataset=None))
-    sentinel = object()
-    assert hda._require_dataset(MagicMock(dataset=sentinel)) is sentinel
-
-
-def test_get_group_mdata_subsets_every_modality():
-    X = np.arange(4, dtype=float).reshape(-1, 1) * np.ones((1, 2))
-    mdata = make_mdata(X, clusters=["x", "y", "x", "y"], atac=X[:, :1] * 10)
-    hda = make_hda(mdata)
-    sub = hda._get_group_mdata("y", "cluster", "RNA")
-    assert set(sub.mod) == {"RNA", "ATAC"}
-    assert list(sub["RNA"].obs_names) == ["cell1", "cell3"]
-    np.testing.assert_array_equal(sub["ATAC"].X[:, 0], [10, 30])
-
-
-def test_get_group_mdata_unknown_cluster_is_empty():
-    hda = make_hda(donor_recipient_mdata())
-    assert hda._get_group_mdata("zzz", "cluster", "RNA")["RNA"].n_obs == 0
-
-
 def test_normalize_donor_components():
     hda = make_hda(donor_recipient_mdata())
     assert hda._normalize_donor_components(None, "a") == ["a"]
@@ -125,23 +76,22 @@ def test_normalize_donor_components():
         hda._normalize_donor_components(["a", "x"], "a")
 
 
-def test_encode_z_pool_stacks_batches_per_component():
+def test_donor_z_pools_gather_the_cached_z():
     X = np.arange(10, dtype=float).reshape(5, 2)
-    mdata = make_mdata(X)
+    mdata = make_mdata(X, clusters=["x", "y", "x", "y", "y"])
     E = {"a": np.eye(2), "b": 2 * np.eye(2)}
     model = FakeModel(E, {"a": np.eye(2), "b": np.eye(2)})
     hda = make_hda(mdata, model)
-    pools = hda._encode_z_pool(mdata, ["b"], batch_size=2)
+    pools = hda.donor_z_pools(
+        pd.Index(["cell4", "cell1", "cell3"]), ["b"], batch_size=2
+    )
     assert list(pools) == ["b"]
-    np.testing.assert_allclose(pools["b"], 2 * X)
-    assert len(model.encode_calls) == 3  # ceil(5 / 2) batches
-
-
-def test_encode_z_pool_empty_mdata():
-    hda = make_hda(donor_recipient_mdata())
-    empty = hda._get_group_mdata("zzz", "cluster", "RNA")
-    pools = hda._encode_z_pool(empty, ["a", "b"], batch_size=4)
-    assert pools["a"].shape == (0, 0) and pools["b"].shape == (0, 0)
+    # in the order of the donor index
+    np.testing.assert_allclose(pools["b"], 2 * X[[4, 1, 3]])
+    # one pass over every cell, in batches of 2
+    assert len(model.encode_calls) == 3
+    hda.donor_z_pools(pd.Index(["cell0"]), ["a", "b"], batch_size=2)
+    assert len(model.encode_calls) == 3  # cached
 
 
 def test_between_groups_decodes_both_at_the_median_libsize():
@@ -163,49 +113,50 @@ def test_between_groups_decodes_both_at_the_median_libsize():
 
 
 # --------------------------------------------------------------------------
-# _compute_substituted_x_means
+# substituted_cell_latents
 # --------------------------------------------------------------------------
 
 
-def test_compute_substituted_x_means_uses_one_donor_cell_for_all_components():
-    # both components decode: x = z_a + z_b; pools encode the donor id
-    model = FakeModel(
-        {"a": np.eye(2), "b": np.eye(2)}, {"a": np.eye(2), "b": np.eye(2)}
-    )
+def test_substituted_cell_latents_use_one_donor_cell_for_all_components():
     mdata = make_mdata(np.zeros((4, 2)))
-    hda = make_hda(mdata, model)
+    hda = make_hda(mdata)
     ids = np.arange(1, 6, dtype=np.float32).reshape(-1, 1)
     pools = {"a": ids * np.ones((1, 2)), "b": 10 * ids * np.ones((1, 2))}
 
-    out = hda._compute_substituted_x_means(
-        dataset_from(np.ones((3, 2))),
-        "a",
-        "RNA",
-        pools,
-        {"RNA": tf.zeros((4, 1))},
-        batch_size=3,
-        rng=np.random.default_rng(5),
+    out = hda.substituted_cell_latents(
+        np.array([0, 2, 3]), pools, batch_size=3, rng=np.random.default_rng(5)
     )
-    expected_idx = np.random.default_rng(5).choice(5, size=3, replace=True)
-    np.testing.assert_allclose(out, 11 * (expected_idx + 1).reshape(-1, 1) * [1, 1])
+    expected = np.random.default_rng(5).choice(5, size=3, replace=True) + 1
+    np.testing.assert_allclose(out["a"], expected.reshape(-1, 1) * [1, 1])
+    np.testing.assert_allclose(out["b"], 10 * expected.reshape(-1, 1) * [1, 1])
 
 
-def test_compute_substituted_x_means_keeps_non_donor_components():
-    mdata = make_mdata(np.zeros((2, 2)))
+def test_substituted_cell_latents_keep_non_donor_components():
+    x = np.array([[1, 2], [3, 4], [5, 6]], dtype=np.float32)
     model = identity_model(2, components=("a", "b"))
-    hda = make_hda(mdata, model)
-    x = np.array([[1, 2], [3, 4]], dtype=np.float32)
+    hda = make_hda(make_mdata(x), model)
     pools = {"b": np.full((1, 2), 9.0, dtype=np.float32)}
 
-    out = hda._compute_substituted_x_means(
-        dataset_from(x), "a", "RNA", pools, {"RNA": tf.zeros((2, 1))}
-    )
-    # decode only reads a -> unchanged recipient values
-    np.testing.assert_allclose(out, x)
+    out = hda.substituted_cell_latents(np.array([2, 0]), pools)
+    # a: the cached z of the recipient cells, in the order of positions
+    np.testing.assert_allclose(out["a"], x[[2, 0]])
+    np.testing.assert_allclose(out["b"], np.full((2, 2), 9.0))
     substituted_call = model.hier_calls[-1]
-    np.testing.assert_allclose(substituted_call["a"], x)
     np.testing.assert_allclose(substituted_call["b"], np.full((2, 2), 9.0))
-    assert model.decode_calls == [(["a"], False)]
+
+
+def test_substituted_cell_latents_draw_donors_per_batch():
+    # the donor draws are made batch by batch, like the encoded batches
+    mdata = make_mdata(np.zeros((5, 2)))
+    hda = make_hda(mdata)
+    ids = np.arange(7, dtype=np.float32).reshape(-1, 1) * np.ones((1, 2))
+
+    out = hda.substituted_cell_latents(
+        np.arange(5), {"a": ids}, batch_size=2, rng=np.random.default_rng(1)
+    )
+    rng = np.random.default_rng(1)
+    expected = np.concatenate([rng.choice(7, size=n) for n in (2, 2, 1)])
+    np.testing.assert_allclose(out["a"][:, 0], expected)
 
 
 # --------------------------------------------------------------------------
@@ -291,13 +242,13 @@ def test_between_groups_seed_is_reproducible(monkeypatch):
 def test_between_groups_uses_recipient_size_per_sample(monkeypatch):
     hda = make_hda(donor_recipient_mdata())
     sizes = []
-    real = hda.sample_mdata_x
+    real = hda.sample_cell_positions
 
     def spy(index, x_sampling_size, rng):
         sizes.append((list(index), x_sampling_size))
         return real(index, x_sampling_size=x_sampling_size, rng=rng)
 
-    monkeypatch.setattr(hda, "sample_mdata_x", spy)
+    monkeypatch.setattr(hda, "sample_cell_positions", spy)
     hda.between_groups("d", "r", "a", "RNA", "cluster", z_sampling_size=3, batch_size=5)
     assert sizes == [(["cell3", "cell4"], 2)] * 3
     assert all(dl.batch_size == 5 for dl in FakeDataLoader.instances)
@@ -306,18 +257,32 @@ def test_between_groups_uses_recipient_size_per_sample(monkeypatch):
 def test_between_groups_x_sampling_size(monkeypatch):
     hda = make_hda(donor_recipient_mdata())
     sizes = []
-    real = hda.sample_mdata_x
+    real = hda.sample_cell_positions
 
     def spy(index, x_sampling_size, rng):
         sizes.append(x_sampling_size)
         return real(index, x_sampling_size=x_sampling_size, rng=rng)
 
-    monkeypatch.setattr(hda, "sample_mdata_x", spy)
+    monkeypatch.setattr(hda, "sample_cell_positions", spy)
     result = hda.between_groups(
         "d", "r", "a", "RNA", "cluster", z_sampling_size=2, x_sampling_size=7
     )
     assert sizes == [7, 7]
     assert (result["XSamplingSize"] == 7).all()
+
+
+def test_between_groups_reuses_the_caches_across_comparisons():
+    X = np.random.default_rng(0).random((8, 3))
+    mdata = make_mdata(X, clusters=["d"] * 4 + ["r"] * 4)
+    model = identity_model(3, components=("a", "b"))
+    hda = make_hda(mdata, model)
+    hda.between_groups("d", "r", "a", "RNA", "cluster", z_sampling_size=3)
+    n_encode, n_loaders = len(model.encode_calls), len(FakeDataLoader.instances)
+    # the decoding reference and the latents of all cells: one pass each
+    assert n_loaders == 2
+    hda.between_groups("r", "d", "a", "RNA", "cluster", z_sampling_size=3)
+    assert len(model.encode_calls) == n_encode
+    assert len(FakeDataLoader.instances) == n_loaders
 
 
 def test_run_parameter_columns_match_differential_analysis(monkeypatch):

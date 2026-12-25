@@ -1,55 +1,19 @@
 # pyright: reportMissingImports=false, reportMissingModuleSource=false, reportUnknownParameterType=false, reportUnknownMemberType=false, reportUnknownArgumentType=false, reportUnknownVariableType=false, reportAny=false, reportDeprecated=false, reportUnusedVariable=false, reportMissingTypeArgument=false
 
-import warnings
 from collections.abc import Mapping
 from itertools import combinations
 
-import muon as mu
 import numpy as np
 import pandas as pd
 import tensorflow as tf
 from tqdm import tqdm
 
-from cavachon.dataloader.dataloader import DataLoader
 from cavachon.environment.constants import Constants
 from cavachon.tools.differential_analysis import DifferentialAnalysis
-from cavachon.utils.reflection_handler import ReflectionHandler
 
 
 class HierarchicalDifferentialAnalysis(DifferentialAnalysis):
     """Differential analysis with hierarchy-safe latent substitution."""
-
-    def _make_dataloader(self, mdata: mu.MuData, batch_size: int) -> DataLoader:
-        return DataLoader(
-            mdata,
-            batch_size,
-            self.batch_effect_colnames,
-            self.distribution_names,
-            self.batch_effect_encoders,
-        )
-
-    def _require_dataset(self, dataloader: DataLoader) -> tf.data.Dataset:
-        dataset = dataloader.dataset
-        if dataset is None:
-            raise ValueError("Failed to create dataset for differential analysis.")
-        return dataset
-
-    def _get_group_mdata(
-        self, group: str, use_cluster: str, modality: str
-    ) -> mu.MuData:
-        obs = self.mdata[modality].obs
-        group_index = obs.index[self.group_labels(obs, use_cluster) == str(group)]
-
-        adata_dict = dict()
-        with warnings.catch_warnings():
-            warnings.simplefilter(action="ignore", category=FutureWarning)
-            warnings.simplefilter(action="ignore", category=UserWarning)
-            for mod, adata in self.mdata.mod.items():
-                adata_group = adata[group_index].copy()
-                adata_group.obs_names_make_unique()
-                adata_dict[mod] = adata_group
-
-        return mu.MuData(adata_dict)
 
     def _normalize_donor_components(
         self, donor_components: list[str] | None, component: str
@@ -77,105 +41,89 @@ class HierarchicalDifferentialAnalysis(DifferentialAnalysis):
 
         return result
 
-    def _encode_z_pool(
-        self, mdata: mu.MuData, donor_components: list[str], batch_size: int
-    ) -> dict[str, np.ndarray]:
-        dataloader = self._make_dataloader(mdata, batch_size)
-
-        pools: dict[str, list[np.ndarray]] = {name: [] for name in donor_components}
-        dataset = self._require_dataset(dataloader)
-        for batch in dataset.batch(batch_size):
-            encode_outputs = self.model.encode(batch, training=False)
-            z = encode_outputs[Constants.MODEL_OUTPUTS_Z]
-            self.model.hierarchical_encode(batch, z, training=False)
-            for name in donor_components:
-                pools[name].append(z[name].numpy())
-
-        result: dict[str, np.ndarray] = {}
-        for name in donor_components:
-            if pools[name]:
-                result[name] = np.vstack(pools[name])
-            else:
-                result[name] = np.empty((0, 0), dtype=np.float32)
-
-        return result
-
-    def _compute_substituted_x_means(
+    def donor_z_pools(
         self,
-        dataset: tf.data.Dataset,
-        component: str,
-        modality: str,
-        donor_z_pools: dict[str, np.ndarray],
-        batch_effect: Mapping[str, tf.Tensor],
-        training: bool = False,
+        donor_index: pd.Index,
+        donor_components: list[str],
         batch_size: int = 128,
-        libsize: Mapping[str, float] | None = None,
-        batch_index: np.ndarray | None = None,
+    ) -> dict[str, np.ndarray]:
+        """z of every donor cell for each component of
+        ``donor_components``, in the order of ``donor_index``, taken from
+        the cached z of every cell (``compute_cell_z``).
+
+        Parameters
+        ----------
+        donor_index : pd.Index
+            the donor cells.
+        donor_components : list[str]
+            components whose z is substituted.
+        batch_size : int, optional
+            batch size of the pass that fills the cache. Default ``128``.
+
+        Returns
+        -------
+        dict[str, np.ndarray]
+            (n_donor_cells, n_latent_dims) z for each donor component.
+        """
+        cell_z = self.compute_cell_z(batch_size)
+        positions = self.cell_positions(donor_index)
+        return {
+            name: tf.gather(cell_z[name], positions, axis=0).numpy()
+            for name in donor_components
+        }
+
+    def substituted_cell_latents(
+        self,
+        positions: np.ndarray,
+        donor_z_pools: dict[str, np.ndarray],
+        batch_size: int = 128,
         rng: np.random.Generator | None = None,
-    ) -> np.ndarray:
+    ) -> dict[str, tf.Tensor]:
+        """z_hat of the cells at ``positions`` with the z of the donor
+        components replaced by that of random donor cells.
+
+        Each cell keeps its cached z (``compute_cell_z``) for the other
+        components; one donor cell, drawn with ``rng`` (in chunks of
+        ``batch_size`` cells), gives the z of every donor component, and
+        ``hierarchical_encode`` gives the z_hat of the result. It only
+        reads the latents, so no data is loaded.
+
+        Parameters
+        ----------
+        positions : np.ndarray
+            rows of the recipient cells in ``self.mdata``.
+        donor_z_pools : dict[str, np.ndarray]
+            z of the donor cells for each donor component (see
+            ``donor_z_pools``).
+        batch_size : int, optional
+            cells encoded at a time. Default ``128``.
+        rng : np.random.Generator | None, optional
+            generator of the donor draws. Default: a fresh unseeded one.
+
+        Returns
+        -------
+        dict[str, tf.Tensor]
+            (len(positions), n_latent_dims) z_hat of each component.
+        """
         rng = rng if rng is not None else np.random.default_rng()
-        modality_names = self.mdata.mod.keys()
-        dist_x_z_name = self.model.components.get(component).distribution_names.get(
-            modality
-        )
-        dist_x_z_class = ReflectionHandler.get_class_by_name(
-            dist_x_z_name, "distributions", "Distribution"
-        )
-
-        x_means = []
-        n_done = 0
-        for batch in dataset.batch(batch_size):
-            encode_outputs = self.model.encode(batch, training=training)
-            z = encode_outputs[Constants.MODEL_OUTPUTS_Z]
-
-            self.model.hierarchical_encode(batch, z, training=training)
-
-            n_obs_batch = 0
-            for modality_name in modality_names:
-                batch_effect_key = f"{modality_name}_{Constants.TENSOR_NAME_BATCH}"
-                n_obs_batch = batch[batch_effect_key].shape[0]
-
-            first_pool = next(iter(donor_z_pools.values()))
-            indices = rng.choice(len(first_pool), size=n_obs_batch, replace=True)
-
-            z_substituted = dict(z)
+        cell_z = self.compute_cell_z(batch_size)
+        n_donors = len(next(iter(donor_z_pools.values())))
+        latents: dict[str, list[tf.Tensor]] = {}
+        for start in range(0, len(positions), batch_size):
+            batch_positions = positions[start : start + batch_size]
+            indices = rng.choice(n_donors, size=len(batch_positions), replace=True)
+            z = {
+                name: tf.gather(values, batch_positions, axis=0)
+                for name, values in cell_z.items()
+            }
             for name, pool in donor_z_pools.items():
-                z_substituted[name] = tf.constant(pool[indices], dtype=tf.float32)
-
-            hier_outputs_substituted = self.model.hierarchical_encode(
-                batch, z_substituted, training=training
-            )
-            z_hat_substituted = hier_outputs_substituted[Constants.MODEL_OUTPUTS_Z_HAT]
-
-            # the same draw as the original decode of these cells (see
-            # DifferentialAnalysis.compute_x_means), so the pair is paired
-            if batch_index is None:
-                random_batch_index = self.sample_batch_index(
-                    batch_effect, n_obs_batch, rng
-                )
-            else:
-                random_batch_index = batch_index[n_done : n_done + n_obs_batch]
-            n_done += n_obs_batch
-            for modality_name in modality_names:
-                batch_effect_key = f"{modality_name}_{Constants.TENSOR_NAME_BATCH}"
-                batch[batch_effect_key] = tf.gather(
-                    batch_effect[modality_name], random_batch_index, axis=0
-                )
-
-            decode_outputs = self.model.decode(
-                batch,
-                z_hat_substituted,
-                components=[component],
-                training=training,
-                libsize=self.constant_libsize(libsize, n_obs_batch),
-            )
-            x_parameters = decode_outputs[Constants.MODEL_OUTPUTS_X_PARAMS].get(
-                f"{component}_{modality}_{Constants.MODEL_OUTPUTS_X_PARAMS}"
-            )
-            dist_x_z = dist_x_z_class.from_parameterizer_output(x_parameters)
-            x_means.append(dist_x_z.mean().numpy())
-
-        return np.vstack(x_means)
+                z[name] = tf.constant(pool[indices], dtype=tf.float32)
+            z_hat = self.model.hierarchical_encode({}, z, training=False)[
+                Constants.MODEL_OUTPUTS_Z_HAT
+            ]
+            for name, value in z_hat.items():
+                latents.setdefault(name, []).append(value)
+        return {name: tf.concat(values, axis=0) for name, values in latents.items()}
 
     def between_groups(
         self,
@@ -325,50 +273,55 @@ class HierarchicalDifferentialAnalysis(DifferentialAnalysis):
         if x_sampling_size is None:
             x_sampling_size = len(recipient_index)
 
-        donor_mdata = self._get_group_mdata(donor_group, use_cluster, modality)
-        donor_z_pools = self._encode_z_pool(
-            donor_mdata, normalized_donor_components, batch_size
-        )
-
-        if all(len(v) == 0 for v in donor_z_pools.values()):
+        donor_index = obs.index[group_labels == donor_group]
+        if len(donor_index) == 0:
             raise ValueError(f"Donor group '{donor_group}' is empty.")
+        # every cell is encoded once and cached for the instance
+        # (compute_cell_latents); with training=False a cell always gets
+        # the same z and z_hat, so the comparisons gather their rows
+        donor_z_pools = self.donor_z_pools(
+            donor_index, normalized_donor_components, batch_size
+        )
+        cell_latents = self.compute_cell_latents(batch_size)
 
         batch_effect, libsize = self.compute_decoding_reference(component, batch_size)
 
         x_means_substituted_list: list[np.ndarray] = []
         x_means_original_list: list[np.ndarray] = []
         for _ in tqdm(range(z_sampling_size), desc=desc, leave=False):
-            recipient_mdata = self.sample_mdata_x(
+            # the same draws, in the same order, as encoding the sampled
+            # cells: recipient cells, batch effects, then donor cells
+            positions = self.sample_cell_positions(
                 recipient_index, x_sampling_size=x_sampling_size, rng=rng
             )
-            recipient_dataloader = self._make_dataloader(recipient_mdata, batch_size)
-
-            recipient_dataset = self._require_dataset(recipient_dataloader)
             # both decodes of a recipient cell use one batch effect
             batch_index = self.sample_batch_index(batch_effect, x_sampling_size, rng)
+            substituted = self.substituted_cell_latents(
+                positions, donor_z_pools, batch_size=batch_size, rng=rng
+            )
 
             x_means_substituted_list.append(
-                self._compute_substituted_x_means(
-                    dataset=recipient_dataset,
+                self.decode_x_means(
+                    substituted,
+                    np.arange(len(positions)),
                     component=component,
                     modality=modality,
-                    donor_z_pools=donor_z_pools,
                     batch_effect=batch_effect,
+                    batch_index=batch_index,
                     batch_size=batch_size,
                     libsize=libsize,
-                    batch_index=batch_index,
-                    rng=rng,
                 )
             )
             x_means_original_list.append(
-                self.compute_x_means(
-                    dataset=recipient_dataset,
+                self.decode_x_means(
+                    cell_latents,
+                    positions,
                     component=component,
                     modality=modality,
                     batch_effect=batch_effect,
+                    batch_index=batch_index,
                     batch_size=batch_size,
                     libsize=libsize,
-                    batch_index=batch_index,
                 )
             )
 

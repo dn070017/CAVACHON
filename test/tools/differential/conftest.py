@@ -42,7 +42,6 @@ import tensorflow as tf
 from cavachon.environment.constants import Constants
 
 DA_MODULE = "cavachon.tools.differential_analysis"
-HDA_MODULE = "cavachon.tools.hierarchical_differential_analysis"
 DAA_MODULE = "cavachon.tools.differential_attribution_analysis"
 
 X_KEY = Constants.TENSOR_NAME_X
@@ -106,9 +105,8 @@ class FakeDistribution:
 @pytest.fixture
 def fake_dataloader(monkeypatch):
     FakeDataLoader.instances = []
-    # DifferentialAttributionAnalysis loads through the base class
-    for module in (DA_MODULE, HDA_MODULE):
-        monkeypatch.setattr(f"{module}.DataLoader", FakeDataLoader)
+    # the hierarchical and attribution analyses load through the base class
+    monkeypatch.setattr(f"{DA_MODULE}.DataLoader", FakeDataLoader)
     return FakeDataLoader
 
 
@@ -116,7 +114,8 @@ def fake_dataloader(monkeypatch):
 def reflection(monkeypatch):
     m = MagicMock(name="ReflectionHandler")
     m.get_class_by_name.return_value = FakeDistribution
-    for module in (DA_MODULE, HDA_MODULE, DAA_MODULE):
+    # the hierarchical analysis decodes through the base class
+    for module in (DA_MODULE, DAA_MODULE):
         monkeypatch.setattr(f"{module}.ReflectionHandler", m)
     return m
 
