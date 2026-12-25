@@ -426,6 +426,8 @@ class EnrichmentAnalysis:
                 )
                 return result
 
+            # the tables of every analysis are tab-separated
+            self.convert_csv_to_tsv(staging_dir)
             output_path.mkdir(parents=True, exist_ok=True)
             shutil.copytree(staging_dir, output_path, dirs_exist_ok=True)
 
@@ -436,6 +438,17 @@ class EnrichmentAnalysis:
             assets_dir=assets_dir,
         )
         return result
+
+    @staticmethod
+    def convert_csv_to_tsv(directory: PathLike) -> None:
+        """Rewrite every comma-separated ``*.csv`` table in ``directory``
+        (and its subfolders), such as the gseapy prerank report, as a
+        tab-separated ``*.tsv`` table with the same content, and remove
+        the ``*.csv`` file."""
+        for filename in sorted(Path(directory).rglob("*.csv")):
+            table = pd.read_csv(filename)
+            table.to_csv(filename.with_suffix(".tsv"), sep="\t", index=False)
+            filename.unlink()
 
     @staticmethod
     def _read_table(filename: PathLike, column: str) -> Optional[pd.DataFrame]:

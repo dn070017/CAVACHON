@@ -873,7 +873,7 @@ class Workflow:
 
     def visualize_conditional_attribution_scores(self) -> None:
         """Create visualization of conditional attribution score, and
-        write the values of the per-dimension heatmap as a csv table
+        write the values of the per-dimension heatmap as a tsv table
         (latent dimensions x clusters) next to it."""
         output_root = os.path.join(self.config.io.outdir, "attribution_analysis")
         os.makedirs(output_root, exist_ok=True)
@@ -900,7 +900,7 @@ class Workflow:
                 per_dim_title = f"{modality_name} {component} attribution wrt {wrt} per dimension by {use_cluster}"
                 per_dim_label = f"attribution wrt {wrt} per dimension by {use_cluster}"
                 per_dim_file_label = f"{per_dim_label}.html".lower().replace(" ", "_")
-                per_dim_table_label = f"{per_dim_label}.csv".lower().replace(" ", "_")
+                per_dim_table_label = f"{per_dim_label}.tsv".lower().replace(" ", "_")
                 assert self.dataloader is not None
                 mdata = AnnDataUtils.merge_mdata_on_obs_annotation(
                     self.mdata, use_cluster, self.batch_effect_colnames
@@ -968,4 +968,4 @@ class Workflow:
                     use_cluster=use_cluster,
                     scores_per_dim=scores_per_dim,
                 )
-                heatmap.to_csv(f"{outdir}/{per_dim_table_label}")
+                heatmap.to_csv(f"{outdir}/{per_dim_table_label}", sep="\t")

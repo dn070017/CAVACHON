@@ -22,6 +22,8 @@ from test.tools.visualization_enrichment.conftest import (
 
 LIBRARY = {"SET_A": ["g1", "g2"], "SET_B": ["g3"]}
 
+# the real pd.read_csv, before the autouse fs fixture replaces it
+READ_CSV = pd.read_csv
 # the real one, before the autouse fixture below replaces it
 WRITE_PLOTLY_JS = EnrichmentAnalysis.write_plotly_js
 
@@ -714,3 +716,39 @@ class TestWritePlotlyJs:
             assert [p.name for p in assets.iterdir()] == ["plotly.min.js"]
         finally:
             shutil.rmtree(assets)
+
+
+class TestConvertCsvToTsv:
+    def test_rewrites_the_csv_tables_as_tsv(self, monkeypatch):
+        # a real directory: Path.mkdir is blocked here (and with it tmp_path)
+        import os
+        import shutil
+        import tempfile
+
+        monkeypatch.setattr(pd, "read_csv", READ_CSV)
+        directory = Path(tempfile.mkdtemp())
+        try:
+            report = pd.DataFrame(
+                {"Term": ["a, b", "c"], "NES": [1.5, -2.0], "FDR q-val": [0.01, 0.2]}
+            )
+            report.to_csv(directory / "gseapy.gene_set.prerank.report.csv", index=False)
+            os.makedirs(directory / "prerank")
+            (directory / "prerank" / "x.csv").write_text("k,v\n1,2\n")
+            (directory / "keep.html").write_text("<html></html>")
+
+            EnrichmentAnalysis.convert_csv_to_tsv(directory)
+
+            assert sorted(
+                str(p.relative_to(directory)) for p in directory.rglob("*.*")
+            ) == [
+                "gseapy.gene_set.prerank.report.tsv",
+                "keep.html",
+                "prerank/x.tsv",
+            ]
+            pd.testing.assert_frame_equal(
+                READ_CSV(directory / "gseapy.gene_set.prerank.report.tsv", sep="\t"),
+                report,
+            )
+            assert (directory / "prerank" / "x.tsv").read_text() == "k\tv\n1\t2\n"
+        finally:
+            shutil.rmtree(directory)

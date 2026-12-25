@@ -279,7 +279,8 @@ def test_conditional_attribution_one_plot_per_wrt(deps, makedirs):
     ]
     for wrt, table in tables.items():
         table.to_csv.assert_called_once_with(
-            f"/out/attribution_analysis/safe-child/safe-rna/attribution_wrt_{wrt}_per_dimension_by_cluster_child.csv"
+            f"/out/attribution_analysis/safe-child/safe-rna/attribution_wrt_{wrt}_per_dimension_by_cluster_child.tsv",
+            sep="\t",
         )
 
 
