@@ -8,6 +8,7 @@ call order can be asserted; mdata is a MagicMock whose ``write`` is
 recorded.
 """
 
+import subprocess
 from unittest import mock
 
 import pytest
@@ -16,6 +17,7 @@ from cavachon.workflow.workflow import Workflow
 from test.workflow.conftest import make_config, make_workflow
 
 STEPS = (
+    "save_config",
     "setup_mdata",
     "setup_dataloader",
     "setup_train_scheduler",
@@ -113,7 +115,13 @@ def call_names(manager):
     return [c[0] for c in manager.mock_calls]
 
 
-HEAD = ["setup_mdata", "setup_dataloader", "make", "setup_train_scheduler"]
+HEAD = [
+    "save_config",
+    "setup_mdata",
+    "setup_dataloader",
+    "make",
+    "setup_train_scheduler",
+]
 TAIL = [
     "perform_clustering_analysis",
     "visualize_embedding",
@@ -190,3 +198,80 @@ def test_release_tensorflow_resources_clears_session_and_collects(monkeypatch):
     monkeypatch.setattr(workflow_module.gc, "collect", lambda: events.append("collect"))
     Workflow.release_tensorflow_resources()
     assert events == ["clear", "collect"]
+
+
+# --------------------------------------------------------------------------
+# save_config / git_revision
+# --------------------------------------------------------------------------
+
+
+def test_save_config_copies_the_config_with_the_git_commit(tmp_path, monkeypatch):
+    source = tmp_path / "configs" / "my-run.yaml"
+    source.parent.mkdir()
+    source.write_text("io:\n  outdir: x\n# a comment\n")
+    config = make_config()
+    config.filename = str(source)
+    config.io.outdir = str(tmp_path / "out")
+    wf = make_workflow(config)
+    monkeypatch.setattr(Workflow, "git_revision", staticmethod(lambda: "abc123"))
+    # os.makedirs is a recorder here: the output folder is made by hand
+    (tmp_path / "out").mkdir()
+
+    path = wf.save_config()
+
+    assert path == str(tmp_path / "out" / "my-run.yaml")
+    assert (tmp_path / "out" / "my-run.yaml").read_text() == (
+        "# git commit: abc123\nio:\n  outdir: x\n# a comment\n"
+    )
+    # the source is left as is
+    assert source.read_text() == "io:\n  outdir: x\n# a comment\n"
+
+
+def git(directory, *args):
+    subprocess.run(
+        ["git", "-C", str(directory), *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_git_revision_of_a_repository(tmp_path):
+    git(tmp_path, "init", "-q")
+    (tmp_path / "f.txt").write_text("a")
+    git(tmp_path, "add", "f.txt")
+    git(
+        tmp_path,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-q",
+        "-m",
+        "first",
+    )
+    head = subprocess.run(
+        ["git", "-C", str(tmp_path), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert Workflow.git_revision(str(tmp_path)) == head
+    # untracked files do not count, changed tracked files do
+    (tmp_path / "new.txt").write_text("b")
+    assert Workflow.git_revision(str(tmp_path)) == head
+    (tmp_path / "f.txt").write_text("changed")
+    assert Workflow.git_revision(str(tmp_path)) == f"{head} (uncommitted changes)"
+
+
+def test_git_revision_outside_a_repository(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    assert Workflow.git_revision(str(tmp_path)) == "unknown"
+
+
+def test_git_revision_without_git(monkeypatch):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    assert Workflow.git_revision("/anywhere") == "unknown"

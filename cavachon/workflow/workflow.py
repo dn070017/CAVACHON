@@ -1,5 +1,6 @@
 import gc
 import os
+import subprocess
 import warnings
 from pathlib import Path
 from typing import Dict, List, MutableMapping, Optional, Tuple, cast
@@ -89,6 +90,47 @@ class Workflow:
         return
 
     @staticmethod
+    def git_revision(directory: Optional[str] = None) -> str:
+        """The git commit hash of the repository holding ``directory``
+        (default: the cavachon source), with ``(uncommitted changes)``
+        when tracked files differ from it, or ``unknown`` when it is not
+        a git repository or git is not installed."""
+        if directory is None:
+            directory = os.path.dirname(os.path.abspath(__file__))
+
+        def git(*args: str) -> str:
+            return subprocess.run(
+                ["git", "-C", directory, *args],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=30,
+            ).stdout.strip()
+
+        try:
+            revision = git("rev-parse", "HEAD")
+            if git("status", "--porcelain", "--untracked-files=no"):
+                revision += " (uncommitted changes)"
+        except (OSError, subprocess.SubprocessError):
+            return "unknown"
+        return revision
+
+    def save_config(self) -> str:
+        """Copy the configuration file to ``<outdir>/<config name>``, with
+        the git commit of the code as a comment on its first line, so the
+        outputs record how they were made. Returns the path of the copy."""
+        os.makedirs(self.config.io.outdir, exist_ok=True)
+        filename = os.path.join(
+            self.config.io.outdir, os.path.basename(self.config.filename)
+        )
+        with open(self.config.filename, "r") as handle:
+            content = handle.read()
+        with open(filename, "w") as handle:
+            handle.write(f"# git commit: {self.git_revision()}\n")
+            handle.write(content)
+        return filename
+
+    @staticmethod
     def release_tensorflow_resources() -> None:
         """Free finished workflows' models and tf.functions now.
 
@@ -105,6 +147,7 @@ class Workflow:
 
     def run(self) -> None:
         """Run the specified workflow configured in self.config"""
+        self.save_config()
         self.setup_mdata()
         self.setup_dataloader()
         self.model = Model.make(
