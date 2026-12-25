@@ -674,6 +674,73 @@ class InteractiveVisualization:
         return tf.ones_like(attribution_scores[0])
 
     @staticmethod
+    def attribution_heatmap_per_dim(
+        mdata: mu.MuData,
+        modality: str,
+        with_respect_to: Sequence[str],
+        use_cluster: str,
+        scores_per_dim: Sequence[tf.Tensor],
+    ) -> List[pd.DataFrame]:
+        """Values of the attribution_score_per_dim heatmaps: the
+        attribution scores of each latent dimension (normalized as in
+        attribution_score), averaged over the cells of each cluster.
+
+        Parameters
+        ----------
+        mdata: mu.MuData
+            the cells the scores are for (in the same order).
+
+        modality: str
+            modality whose obs holds `use_cluster`.
+
+        with_respect_to: Sequence[str]
+            the variables of `scores_per_dim`, in the same order.
+
+        use_cluster: str
+            obs column with the cluster of each cell.
+
+        scores_per_dim: Sequence[tf.Tensor]
+            one (n_cells, n_latent_dims) tensor for each
+            `with_respect_to` variable (see
+            compute_attribution_scores_per_dim).
+
+        Returns
+        -------
+        List[pd.DataFrame]
+            one (n_latent_dims, n_clusters) table for each
+            `with_respect_to` variable: rows "<wrt> dim <d>", columns
+            the clusters (in the order of the attribution_score bar
+            plot).
+        """
+        normalization_factor = InteractiveVisualization.attribution_normalization(
+            [tf.reduce_mean(s, axis=1) for s in scores_per_dim]
+        )
+        clusters = np.asarray(mdata[modality].obs[use_cluster])
+        # same order as the groups of the attribution_score bar plot
+        unique_clusters = pd.Series(clusters).value_counts().sort_index().index
+
+        heatmaps = []
+        for wrt, scores in zip(with_respect_to, scores_per_dim):
+            normalized = (scores / normalization_factor[:, None]).numpy()
+            n_dims = normalized.shape[1]
+            # (n_dims, n_clusters): mean over the cells of each cluster
+            values = np.stack(
+                [normalized[clusters == c].mean(axis=0) for c in unique_clusters],
+                axis=1,
+            )
+            heatmaps.append(
+                pd.DataFrame(
+                    values,
+                    index=pd.Index(
+                        [f"{wrt} dim {d}" for d in range(n_dims)],
+                        name="Latent Dimension",
+                    ),
+                    columns=pd.Index([str(c) for c in unique_clusters], name="Cluster"),
+                )
+            )
+        return heatmaps
+
+    @staticmethod
     def attribution_score_per_dim(
         mdata: mu.MuData,
         model: tf.keras.Model,
@@ -748,28 +815,21 @@ class InteractiveVisualization:
                     reduce_features=reduce_features,
                 )
             )
-        normalization_factor = InteractiveVisualization.attribution_normalization(
-            [tf.reduce_mean(s, axis=1) for s in scores_per_dim]
+        heatmaps = InteractiveVisualization.attribution_heatmap_per_dim(
+            mdata=mdata,
+            modality=modality,
+            with_respect_to=with_respect_to,
+            use_cluster=use_cluster,
+            scores_per_dim=scores_per_dim,
         )
-        clusters = np.asarray(mdata[modality].obs[use_cluster])
-        # same order as the groups of the attribution_score bar plot
-        unique_clusters = pd.Series(clusters).value_counts().sort_index().index
 
         figs = []
-        for wrt, scores in zip(with_respect_to, scores_per_dim):
-            normalized = (scores / normalization_factor[:, None]).numpy()
-            n_dims = normalized.shape[1]
-            dim_labels = [f"{wrt} dim {d}" for d in range(n_dims)]
-            # (n_dims, n_clusters): mean over the cells of each cluster
-            heatmap = np.stack(
-                [normalized[clusters == c].mean(axis=0) for c in unique_clusters],
-                axis=1,
-            )
+        for wrt, heatmap in zip(with_respect_to, heatmaps):
             fig = go.Figure(
                 go.Heatmap(
-                    z=heatmap,
-                    x=[str(c) for c in unique_clusters],
-                    y=dim_labels,
+                    z=heatmap.to_numpy(),
+                    x=list(heatmap.columns),
+                    y=list(heatmap.index),
                     colorscale="Viridis",
                     colorbar=dict(title="Attribution Score"),
                 )

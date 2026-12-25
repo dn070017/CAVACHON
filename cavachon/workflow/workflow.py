@@ -851,8 +851,10 @@ class Workflow:
         return
 
     def visualize_conditional_attribution_scores(self) -> None:
-        """Create visualization of conditional attribution score"""
-        outdir = os.path.join(self.config.io.outdir, "attribution")
+        """Create visualization of conditional attribution score, and
+        write the values of the per-dimension heatmap as a csv table
+        (latent dimensions x clusters) next to it."""
+        outdir = os.path.join(self.config.io.outdir, "attribution_analysis")
         os.makedirs(outdir, exist_ok=True)
         batch_size = self.config.dataset.batch_size
 
@@ -872,6 +874,7 @@ class Workflow:
                 file_label = f"{title}.html".lower().replace(" ", "_")
                 per_dim_title = f"{modality_name} {component} attribution wrt {wrt} per dimension by {use_cluster}"
                 per_dim_file_label = f"{per_dim_title}.html".lower().replace(" ", "_")
+                per_dim_table_label = f"{per_dim_title}.csv".lower().replace(" ", "_")
                 assert self.dataloader is not None
                 mdata = AnnDataUtils.merge_mdata_on_obs_annotation(
                     self.mdata, use_cluster, self.batch_effect_colnames
@@ -931,3 +934,12 @@ class Workflow:
                     reduce_features=True,
                     scores_per_dim=scores_per_dim,
                 )
+                # the values of the heatmap above
+                (heatmap,) = InteractiveVisualization.attribution_heatmap_per_dim(
+                    mdata=mdata,
+                    modality=modality_name,
+                    with_respect_to=[wrt],
+                    use_cluster=use_cluster,
+                    scores_per_dim=scores_per_dim,
+                )
+                heatmap.to_csv(f"{outdir}/{per_dim_table_label}")

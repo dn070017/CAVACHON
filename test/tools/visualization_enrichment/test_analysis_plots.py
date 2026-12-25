@@ -404,6 +404,31 @@ class TestAttributionScorePerDim:
         np.testing.assert_allclose(np.asarray(heatmap.z), [[2.0, 6.0], [3.0, 7.0]])
         np.testing.assert_allclose(scores[0].numpy(), PER_DIM.numpy())
 
+    def test_heatmap_table_holds_the_plotted_values(self, iv_deps, mdata):
+        figs, _ = InteractiveVisualization.attribution_score_per_dim(
+            mdata,
+            "MODEL",
+            "comp",
+            "rna",
+            ["z1", "z2"],
+            "cluster",
+            scores_per_dim=[PER_DIM, 2 * PER_DIM],
+            show=False,
+        )
+        tables = InteractiveVisualization.attribution_heatmap_per_dim(
+            mdata, "rna", ["z1", "z2"], "cluster", [PER_DIM, 2 * PER_DIM]
+        )
+        assert len(tables) == 2
+        for fig, table, wrt in zip(figs, tables, ["z1", "z2"]):
+            heatmap = fig.data[0]
+            np.testing.assert_allclose(table.to_numpy(), np.asarray(heatmap.z))
+            assert list(table.index) == list(heatmap.y)
+            assert list(table.index) == [f"{wrt} dim 0", f"{wrt} dim 1"]
+            assert list(table.columns) == list(heatmap.x) == ["a", "b"]
+            assert table.index.name == "Latent Dimension"
+            assert table.columns.name == "Cluster"
+        iv_deps.AttributionAnalysis.assert_not_called()
+
     def test_computes_mean_abs_over_features_when_not_given(self, attribution, mdata):
         _, scores = InteractiveVisualization.attribution_score_per_dim(
             mdata, "MODEL", "comp", "rna", ["z1"], "cluster", show=False
