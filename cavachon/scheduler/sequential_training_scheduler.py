@@ -4,7 +4,7 @@ from collections import defaultdict
 from contextlib import contextmanager
 from copy import deepcopy
 from functools import partial
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Union
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple, Union
 
 import mlflow
 import tensorflow as tf
@@ -134,6 +134,9 @@ class SequentialTrainingScheduler:
         """
         self.model = model
         self.mdata = mdata
+        # (experiment id, run id) of the MLflow runs started by fit, one
+        # per training phase, in order
+        self.mlflow_runs: List[Tuple[str, str]] = []
         # ordered again here (Model.make already orders them), so the
         # scheduler also works on configs that are not ordered
         self.component_configs = GeneralUtils.order_components(
@@ -498,7 +501,10 @@ class SequentialTrainingScheduler:
     def _mlflow_run(self, run_name: str, experiment: Any) -> Iterator[None]:
         """MLflow run with TensorFlow autologging, ended even if the
         phase raises."""
-        mlflow.start_run(experiment_id=experiment.experiment_id, run_name=run_name)
+        run = mlflow.start_run(
+            experiment_id=experiment.experiment_id, run_name=run_name
+        )
+        self.mlflow_runs.append((experiment.experiment_id, run.info.run_id))
         mlflow.tensorflow.autolog(
             log_every_epoch=True,
             log_models=False,

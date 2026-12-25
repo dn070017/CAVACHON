@@ -1,6 +1,8 @@
 import gc
 import os
+import shutil
 import subprocess
+from urllib.parse import unquote, urlparse
 import warnings
 from pathlib import Path
 from typing import Dict, List, MutableMapping, Optional, Tuple, cast
@@ -129,6 +131,51 @@ class Workflow:
             handle.write(f"# git commit: {self.git_revision()}\n")
             handle.write(content)
         return filename
+
+    def save_mlflow_runs(self, runs: List[Tuple[str, str]]) -> Optional[str]:
+        """Copy the MLflow runs of this training (``(experiment id, run
+        id)``, one per training phase) to ``<outdir>/mlruns``, in the
+        layout of an MLflow file store, so ``mlflow ui
+        --backend-store-uri <outdir>/mlruns`` shows them. The experiment
+        (named after the model) also holds the runs of earlier trainings;
+        only these runs are copied. Skipped with a warning when the
+        tracking store is not a local folder (a database or a server).
+        Returns the copied store, or None."""
+        if not runs:
+            return None
+        import mlflow
+
+        uri = urlparse(mlflow.get_tracking_uri())
+        if uri.scheme not in ("", "file"):
+            warnings.warn(
+                f"The MLflow tracking store {mlflow.get_tracking_uri()} is not "
+                "a local folder; the runs are not copied to the output "
+                "directory.",
+                RuntimeWarning,
+            )
+            return None
+        store = unquote(uri.path)
+        target = os.path.join(self.config.io.outdir, "mlruns")
+        try:
+            for experiment_id, run_id in runs:
+                source = os.path.join(store, experiment_id)
+                os.makedirs(os.path.join(target, experiment_id), exist_ok=True)
+                # the experiment's name and id
+                meta = os.path.join(source, "meta.yaml")
+                if os.path.exists(meta):
+                    shutil.copy2(meta, os.path.join(target, experiment_id, "meta.yaml"))
+                shutil.copytree(
+                    os.path.join(source, run_id),
+                    os.path.join(target, experiment_id, run_id),
+                    dirs_exist_ok=True,
+                )
+        except OSError as error:
+            warnings.warn(
+                f"Failed to copy the MLflow runs from {store} to {target}: {error}",
+                RuntimeWarning,
+            )
+            return None
+        return target
 
     @staticmethod
     def release_tensorflow_resources() -> None:
@@ -406,6 +453,9 @@ class Workflow:
                     f"{self.config.io.checkpointdir}", f"{self.model.name}.weights.h5"
                 )
             )
+
+        # after the weights: a failed copy only warns
+        self.save_mlflow_runs(self.train_scheduler.mlflow_runs)
 
         # change the training states to False
         assert self.model is not None

@@ -6,6 +6,7 @@ is a recorder (conftest). One test feeds a real tiny tf.data.Dataset to
 check the shuffle/batch pipeline that train_model builds.
 """
 
+import os
 from unittest import mock
 
 import numpy as np
@@ -13,6 +14,9 @@ import pytest
 import tensorflow as tf
 
 from test.workflow.conftest import make_config, make_workflow
+
+# the real os.makedirs, before the conftest fixture replaces it
+MAKEDIRS = os.makedirs
 
 
 def fake_component():
@@ -122,6 +126,23 @@ def test_train_model_saves_after_fit(makedirs):
     assert [c[0] for c in manager.mock_calls] == ["fit", "save_weights"]
 
 
+def test_train_model_copies_the_mlflow_runs_after_saving(makedirs, monkeypatch):
+    wf = training_workflow(save_weights=True)
+    wf.train_scheduler.mlflow_runs = [("exp", "run")]
+    manager = mock.Mock()
+    manager.attach_mock(wf.model.save_weights, "save_weights")
+    save_runs = mock.MagicMock()
+    monkeypatch.setattr(wf, "save_mlflow_runs", save_runs)
+    manager.attach_mock(save_runs, "save_mlflow_runs")
+
+    wf.train_model()
+
+    assert manager.mock_calls == [
+        mock.call.save_weights("/ckpt/my_model.weights.h5"),
+        mock.call.save_mlflow_runs([("exp", "run")]),
+    ]
+
+
 def test_train_model_freezes_components_and_finishes_scalers():
     wf = training_workflow()
     wf.train_model()
@@ -187,3 +208,80 @@ def test_predict_freezes_compiles_and_stores_outputs():
         mock.call.predict(wf.mdata, batch_size=99),
     ]
     assert wf.outputs is wf.model.predict.return_value
+
+
+# --------------------------------------------------------------------------
+# save_mlflow_runs
+# --------------------------------------------------------------------------
+
+
+def mlflow_store(root):
+    """A file store with one experiment and three runs."""
+    experiment = root / "store" / "123"
+    for run in ("old", "run-a", "run-b"):
+        (experiment / run / "metrics").mkdir(parents=True)
+        (experiment / run / "metrics" / "loss").write_text(f"{run} 1 0\n")
+        (experiment / run / "meta.yaml").write_text(f"run_id: {run}\n")
+    (experiment / "meta.yaml").write_text("experiment_id: '123'\nname: my_model\n")
+    return root / "store"
+
+
+def io_workflow(tmp_path, monkeypatch=None):
+    if monkeypatch is not None:
+        # shutil.copytree makes the run folders with os.makedirs
+        monkeypatch.setattr(os, "makedirs", MAKEDIRS)
+    config = make_config()
+    config.io.outdir = str(tmp_path / "out")
+    return make_workflow(config)
+
+
+def test_save_mlflow_runs_copies_only_this_training(tmp_path, monkeypatch):
+    import mlflow
+
+    store = mlflow_store(tmp_path)
+    monkeypatch.setattr(mlflow, "get_tracking_uri", lambda: f"file://{store}")
+    wf = io_workflow(tmp_path, monkeypatch)
+
+    target = wf.save_mlflow_runs([("123", "run-a"), ("123", "run-b")])
+
+    assert target == str(tmp_path / "out" / "mlruns")
+    copied = tmp_path / "out" / "mlruns" / "123"
+    assert sorted(p.name for p in copied.iterdir()) == ["meta.yaml", "run-a", "run-b"]
+    assert (copied / "meta.yaml").read_text() == (
+        store / "123" / "meta.yaml"
+    ).read_text()
+    assert (copied / "run-b" / "metrics" / "loss").read_text() == "run-b 1 0\n"
+
+
+def test_save_mlflow_runs_plain_path_store(tmp_path, monkeypatch):
+    import mlflow
+
+    store = mlflow_store(tmp_path)
+    monkeypatch.setattr(mlflow, "get_tracking_uri", lambda: str(store))
+    io_workflow(tmp_path, monkeypatch).save_mlflow_runs([("123", "old")])
+    assert (tmp_path / "out" / "mlruns" / "123" / "old" / "meta.yaml").exists()
+
+
+def test_save_mlflow_runs_nothing_to_copy(tmp_path):
+    assert io_workflow(tmp_path).save_mlflow_runs([]) is None
+    assert not (tmp_path / "out").exists()
+
+
+def test_save_mlflow_runs_remote_store_warns(tmp_path, monkeypatch):
+    import mlflow
+
+    monkeypatch.setattr(mlflow, "get_tracking_uri", lambda: "sqlite:///mlflow.db")
+    with pytest.warns(RuntimeWarning, match="not a local folder"):
+        assert io_workflow(tmp_path).save_mlflow_runs([("1", "r")]) is None
+
+
+def test_save_mlflow_runs_missing_run_warns(tmp_path, monkeypatch):
+    import mlflow
+
+    store = mlflow_store(tmp_path)
+    monkeypatch.setattr(mlflow, "get_tracking_uri", lambda: f"file://{store}")
+    with pytest.warns(RuntimeWarning, match="Failed to copy the MLflow runs"):
+        assert (
+            io_workflow(tmp_path, monkeypatch).save_mlflow_runs([("123", "gone")])
+            is None
+        )

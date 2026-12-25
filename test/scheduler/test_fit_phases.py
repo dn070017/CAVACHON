@@ -80,6 +80,13 @@ class TestSingleRoot:
         assert fakes.mlflow.start_run.call_args.kwargs["experiment_id"] == "exp-1"
         assert fakes.mlflow.end_run.call_count == 1
 
+    def test_mlflow_run_ids_are_recorded(self, fakes, dataset):
+        fakes.mlflow.start_run.return_value.info.run_id = "run-1"
+        s, _ = make_scheduler([make_config("A", max_regular_training_epochs=2)])
+        assert s.mlflow_runs == []
+        s.fit(dataset, epochs=2)
+        assert s.mlflow_runs == [("exp-1", "run-1")]
+
     def test_early_stopping_true_uses_config_defaults(self, fakes, dataset):
         # regression: early stopping used hard-coded monitor/min_delta and
         # patience = max(10, epochs / 20), ignoring the configuration
