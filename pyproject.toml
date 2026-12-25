@@ -1,4 +1,4 @@
-[project] 
+[project]
 name = "cavachon"
 version = "0.1.0"
 description = ""
@@ -9,18 +9,25 @@ license = {text = "MIT"}
 readme = "README.md"
 requires-python = ">=3.11,<4"
 dependencies = [
-  "tensorflow-probability[tf] (==0.24.0)",
-  "numpy (>=1.23.5,<2.0.0)",
-  "mlflow (==2.20)",
+  # TF >= 2.21: kernels for Blackwell GPUs (sm_100 / sm_120); also runs on
+  # Ampere (RTX 3090). The [and-cuda] extra installs the CUDA libraries.
+  "tensorflow[and-cuda] (>=2.21,<3)",
+  "tensorflow-probability[tf] (>=0.25)",
+  # TF >= 2.21 needs numpy >= 2.1 (through ml_dtypes)
+  "numpy (>=2.1,<3)",
+  # < 3: keeps the local ./mlruns file store, which the workflow copies to
+  # the output directory after training
+  "mlflow (>=2.20,<3)",
   "muon (>=0.1.7,<0.2.0)",
   "pandas (>=2.2.3,<3.0.0)",
   "plotly (>=6.0.0,<7.0.0)",
   "scikit-learn (>=1.1,<1.6.0)",
   "seaborn (>=0.13.2,<0.14.0)",
-  "tensorflow[and-cuda] (==2.16.1)",
   "networkx (>=3.4.2,<4.0.0)",
   "gseapy (>=1.1.5,<2.0.0)",
   "scanpy (>=1.11.0,<2.0.0)",
+  # scanpy's seurat_v3 feature selection (scripts/prepare_dataset.py)
+  "scikit-misc (>=0.5.3,<0.6)",
   "ipywidgets (>=8.1.5,<9.0.0)",
   "nbformat (>=4.2.0)",
   "kaleido (==0.2.1)",
@@ -32,32 +39,15 @@ dependencies = [
 requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
 
-[tool.poetry.group.dev.dependencies]
-ipykernel = "^6.29.5"
-ruff = "^0.9.7"
-pytest = "^8.3.4"
-mypy = "^2.4.1"
-coverage = "^7.17.3"
-
-[tool.pixi.activation]
-env = { LD_LIBRARY_PATH = "$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/cudnn/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/cuda_runtime/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/cublas/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/cufft/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/curand/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/cusolver/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/cusparse/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/nccl/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/nvtx/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib" }
-
-[tool.pixi.workspace]
-channels = ["conda-forge", "nvidia"]
-platforms = ["linux-64"]
-
-[tool.pixi.dependencies]
-python = "3.11.*"
-poetry = ">=2.0"
-packaging = "<25"
-numpy = ">=1.23.5,<2.0.0"
-
-[tool.pixi.tasks]
-setup = "poetry install"
-setup-dev = "poetry install --with dev"
-check-gpu = "python -c 'import tensorflow as tf; print(\"Devices:\", tf.config.list_physical_devices(\"GPU\"))'"
-opencode = { cmd = "./scripts/opencode-sandbox.sh" }
-
+# PEP 735 groups: poetry install --with dev, uv sync --group dev
+[dependency-groups]
+dev = [
+  "ipykernel (>=6.29.5,<7)",
+  "ruff (>=0.9.7,<0.10)",
+  "pytest (>=8.3.4,<9)",
+  "mypy (>=2.4.1,<3)",
+  "coverage (>=7.17.3,<8)",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["test"]

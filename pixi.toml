@@ -1,0 +1,20 @@
+# pixi provides Python and poetry only; the packages and their versions are
+# in pyproject.toml, installed by poetry (pixi run setup-dev). Other tools
+# (uv, pip) can install from pyproject.toml too.
+[workspace]
+channels = ["conda-forge", "nvidia"]
+platforms = ["linux-64"]
+
+[dependencies]
+python = "3.11.*"
+poetry = ">=2.0"
+packaging = "<25"
+
+[tasks]
+setup = "poetry install"
+setup-dev = "poetry install --with dev"
+opencode = { cmd = "./scripts/opencode-sandbox.sh" }
+check-gpu = "python -c 'import tensorflow as tf; print(tf.__version__, tf.config.list_physical_devices(\"GPU\")); x = tf.cast(tf.random.normal((1000, 1000)), tf.float16) @ tf.ones((1000, 1000), tf.float16); print(x.device, bool(tf.reduce_all(tf.math.is_finite(tf.cast(x, tf.float32)))))'"
+
+[activation.env]
+LD_LIBRARY_PATH = "$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/cudnn/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/cuda_runtime/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/cublas/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/cufft/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/curand/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/cusolver/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/cusparse/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/nccl/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/nvtx/lib:$PIXI_PROJECT_ROOT/.pixi/envs/default/lib/python3.11/site-packages/nvidia/nvtx/lib"
