@@ -821,6 +821,19 @@ class Workflow:
                     title=f"Differential attribution: {component} ({modality_name})",
                     show=False,
                 )
+                # the same with the signed attributions: components that
+                # push against the change move the genes out of the polygon
+                InteractiveVisualization.differential_attribution_radviz(
+                    data=attributed,
+                    with_respect_to=analysis_config.with_respect_to,
+                    filename=os.path.join(outdir, f"{output_name}_radviz_signed.html"),
+                    title=(
+                        f"Signed differential attribution: {component} "
+                        f"({modality_name})"
+                    ),
+                    show=False,
+                    signed=True,
+                )
 
         return
 

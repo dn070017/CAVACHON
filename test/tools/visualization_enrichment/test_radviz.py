@@ -34,6 +34,87 @@ def points(fig):
     return out
 
 
+def triangle_data(attr, delta):
+    attr = np.asarray(attr, dtype=float)
+    return pd.DataFrame(
+        {
+            **{f"attr_t{i}": attr[:, i] for i in range(3)},
+            **{f"abs_contrib_t{i}": np.abs(attr[:, i]) for i in range(3)},
+            "Delta": delta,
+            "LogFC": delta,
+        },
+        index=[f"g{i}" for i in range(len(attr))],
+    )
+
+
+class TestSigned:
+    WRT3 = ["t0", "t1", "t2"]
+
+    def test_weights_follow_the_direction_of_the_change(self):
+        weights = InteractiveVisualization.signed_radviz_weights(
+            np.array([[2.0, 1.0, 1.0], [-2.0, -1.0, 1.0], [0.0, 0.0, 0.0]]),
+            np.array([4.0, -2.0, 0.0]),
+        )
+        np.testing.assert_allclose(
+            weights,
+            [[0.5, 0.25, 0.25], [0.5, 0.25, -0.25], [0.0, 0.0, 0.0]],
+        )
+
+    def test_without_delta_the_summed_attributions_give_the_direction(self):
+        weights = InteractiveVisualization.signed_radviz_weights(
+            np.array([[-3.0, 1.0]])
+        )
+        np.testing.assert_allclose(weights, [[0.75, -0.25]])
+
+    def test_agreeing_components_match_the_absolute_plot(self):
+        data = triangle_data([[1.0, 2.0, 1.0], [-1.0, -1.0, -2.0]], [4.0, -4.0])
+        absolute = points(
+            InteractiveVisualization.differential_attribution_radviz(
+                data, self.WRT3, show=False
+            )
+        )
+        signed = points(
+            InteractiveVisualization.differential_attribution_radviz(
+                data, self.WRT3, show=False, signed=True
+            )
+        )
+        for gene in data.index:
+            assert signed[gene][:2] == pytest.approx(absolute[gene][:2])
+
+    def test_an_opposing_component_moves_the_gene_out_of_the_triangle(self):
+        # t0 and t1 drive the change, t2 pushes against it
+        data = triangle_data([[2.0, 2.0, -1.0], [2.0, 2.0, 0.0]], [3.0, 4.0])
+        pts = points(
+            InteractiveVisualization.differential_attribution_radviz(
+                data, self.WRT3, show=False, signed=True
+            )
+        )
+        vx, vy = InteractiveVisualization.radviz_vertices(3)
+        # without t2: the midpoint of the bottom edge; with it: below
+        assert pts["g1"][:2] == pytest.approx((0.0, vy[0]))
+        assert pts["g0"][0] == pytest.approx(0.0, abs=1e-12)
+        assert pts["g0"][1] < vy[0]
+        np.testing.assert_allclose(
+            pts["g0"][:2], np.array([0.4, 0.4, -0.2]) @ np.c_[vx, vy]
+        )
+
+    def test_signed_needs_the_attribution_columns(self, data):
+        with pytest.raises(ValueError, match="attr_c0"):
+            InteractiveVisualization.differential_attribution_radviz(
+                data, WRT, signed=True
+            )
+
+    def test_signed_draws_the_mirrored_outline(self):
+        data = triangle_data([[1.0, 1.0, 1.0]], [3.0])
+        fig = InteractiveVisualization.differential_attribution_radviz(
+            data, self.WRT3, show=False, signed=True
+        )
+        dashed = [t for t in fig.data if t.mode == "lines" and t.line.dash == "dash"]
+        assert len(dashed) == 1
+        assert len(dashed[0].x) == 7  # hexagon, closed
+        assert max(np.hypot(dashed[0].x, dashed[0].y)) == pytest.approx(1.0)
+
+
 class TestValidation:
     def test_empty_raises(self, data):
         with pytest.raises(ValueError, match="empty"):

@@ -193,13 +193,25 @@ def test_attribution_writes_table_and_radviz(
     assert out_path == f"{ATTR_ROOT}/Safe-t1.tsv"
     assert kwargs == {"sep": "\t"}
     pd.testing.assert_frame_equal(written, attributed)
-    deps.InteractiveVisualization.differential_attribution_radviz.assert_called_once_with(
-        data=attributed,
-        with_respect_to=["parent", "comp"],
-        filename=f"{ATTR_ROOT}/out-t1_radviz.html",
-        title="Differential attribution: comp (RNA)",
-        show=False,
-    )
+    radviz = deps.InteractiveVisualization.differential_attribution_radviz
+    assert radviz.call_args_list == [
+        mock.call(
+            data=attributed,
+            with_respect_to=["parent", "comp"],
+            filename=f"{ATTR_ROOT}/Safe-t1_radviz.html",
+            title="Differential attribution: comp (RNA)",
+            show=False,
+        ),
+        # and with the signed attributions
+        mock.call(
+            data=attributed,
+            with_respect_to=["parent", "comp"],
+            filename=f"{ATTR_ROOT}/Safe-t1_radviz_signed.html",
+            title="Signed differential attribution: comp (RNA)",
+            show=False,
+            signed=True,
+        ),
+    ]
 
 
 def test_attribution_single_wrt_skips_radviz(deps, tables, attributed, to_csv_calls):

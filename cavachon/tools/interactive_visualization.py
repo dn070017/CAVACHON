@@ -889,6 +889,9 @@ class InteractiveVisualization:
         abs_contrib_prefix: str = "abs_contrib_",
         filename: Optional[str] = None,
         title: str = "Differential Attribution RadViz",
+        signed: bool = False,
+        attr_prefix: str = "attr_",
+        delta_column: str = "Delta",
         show: bool = True,
         **kwargs,
     ) -> plotly.graph_objs._figure.Figure:
@@ -902,6 +905,16 @@ class InteractiveVisualization:
         absolute contributions (``abs_contrib_<component>``) as weights.
         Points are colored by the sign of the log fold-change and sized by
         its absolute value.
+
+        With ``signed=True`` the weights keep the sign of the attributions
+        relative to the change: ``w_c = attr_c * sign(Delta) / sum_c
+        |attr_c|``. A gene whose components all push in the direction of
+        ``Delta`` lies where it does in the absolute plot (inside the
+        polygon); a component pushing against it moves the gene away from
+        that component's vertex, out of the polygon (the dashed outline,
+        spanned by the vertices and their mirror images, bounds the
+        positions). With two components the opposite of one vertex is the
+        other, so the signed plot is meant for three or more.
 
         Parameters
         ----------
@@ -920,6 +933,19 @@ class InteractiveVisualization:
         abs_contrib_prefix: str, optional
             Prefix for absolute-contribution columns. Defaults to
             ``abs_contrib_``.
+
+        signed: bool, optional
+            Position the genes by the signed attributions (see above)
+            instead of the absolute contributions. Defaults to False.
+
+        attr_prefix: str, optional
+            Prefix for the signed attribution columns, used when
+            ``signed``. Defaults to ``attr_``.
+
+        delta_column: str, optional
+            Column with the change the attributions explain, used when
+            ``signed``; without it the sign of the summed attributions is
+            used. Defaults to ``Delta``.
 
         filename: Optional[str], optional
             Filename to save the figure. None disables saving. Defaults to
@@ -946,7 +972,8 @@ class InteractiveVisualization:
         if data.empty:
             raise ValueError("Cannot create RadViz visualization from empty data.")
 
-        contrib_columns = [f"{abs_contrib_prefix}{comp}" for comp in with_respect_to]
+        prefix = attr_prefix if signed else abs_contrib_prefix
+        contrib_columns = [f"{prefix}{comp}" for comp in with_respect_to]
         missing = [col for col in contrib_columns if col not in data.columns]
         if missing:
             raise ValueError(f"Missing contribution columns: {missing}")
@@ -955,11 +982,21 @@ class InteractiveVisualization:
             len(with_respect_to)
         )
 
-        weights = data[contrib_columns].to_numpy(dtype=float)
-        weights = np.maximum(weights, 0.0)
-        row_sums = weights.sum(axis=1, keepdims=True)
-        row_sums = np.where(row_sums == 0, 1.0, row_sums)
-        weights = weights / row_sums
+        if signed:
+            weights = InteractiveVisualization.signed_radviz_weights(
+                data[contrib_columns].to_numpy(dtype=float),
+                (
+                    data[delta_column].to_numpy(dtype=float)
+                    if delta_column in data.columns
+                    else None
+                ),
+            )
+        else:
+            weights = data[contrib_columns].to_numpy(dtype=float)
+            weights = np.maximum(weights, 0.0)
+            row_sums = weights.sum(axis=1, keepdims=True)
+            row_sums = np.where(row_sums == 0, 1.0, row_sums)
+            weights = weights / row_sums
 
         data = data.copy()
         data["radviz_x"] = weights @ vertex_x
@@ -1000,8 +1037,25 @@ class InteractiveVisualization:
                 yshift=20 * vertex_y[i],
             )
 
-        # outline of the polygon (a segment for two components): every
-        # point lies inside it
+        if signed:
+            # the positions lie inside the hull of the vertices and their
+            # mirror images
+            mirrored_x = np.concatenate([vertex_x, -vertex_x])
+            mirrored_y = np.concatenate([vertex_y, -vertex_y])
+            order = np.argsort(np.arctan2(mirrored_y, mirrored_x))
+            fig.add_trace(
+                go.Scatter(
+                    x=np.append(mirrored_x[order], mirrored_x[order][0]),
+                    y=np.append(mirrored_y[order], mirrored_y[order][0]),
+                    mode="lines",
+                    line=dict(color="lightgray", width=1, dash="dash"),
+                    hoverinfo="skip",
+                    showlegend=False,
+                )
+            )
+
+        # outline of the polygon (a segment for two components): the
+        # points of the absolute plot lie inside it
         fig.add_trace(
             go.Scatter(
                 x=np.append(vertex_x, vertex_x[0]),
@@ -1041,6 +1095,31 @@ class InteractiveVisualization:
                 fig.write_image(filename)
 
         return fig
+
+    @staticmethod
+    def signed_radviz_weights(
+        attributions: np.ndarray, delta: Optional[np.ndarray] = None
+    ) -> np.ndarray:
+        """Signed RadViz weights of genes x components attributions:
+        ``attr * sign(delta) / sum |attr|`` per gene, so a component that
+        pushes in the direction of the change gets a positive weight and
+        one that pushes against it a negative weight; the absolute weights
+        of a gene sum to 1 (0 for a gene without attribution). Without
+        ``delta`` the sign of the summed attributions is used."""
+        attributions = np.asarray(attributions, dtype=float)
+        direction = np.sign(
+            attributions.sum(axis=1)
+            if delta is None
+            else np.asarray(delta, dtype=float)
+        )
+        # a gene without change: the direction of the summed attributions
+        direction = np.where(
+            direction == 0, np.sign(attributions.sum(axis=1)), direction
+        )
+        direction = np.where(direction == 0, 1.0, direction)
+        abs_sums = np.abs(attributions).sum(axis=1, keepdims=True)
+        abs_sums = np.where(abs_sums == 0, 1.0, abs_sums)
+        return attributions * direction[:, None] / abs_sums
 
     @staticmethod
     def differential_volcano_plot(
